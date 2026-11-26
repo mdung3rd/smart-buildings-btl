@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# --- Dự án BTL ---
+starter-kit/smart_buildings/results/
+results/
+data/
+*.pt
+*.pth
+*.zip
