@@ -1,15 +1,15 @@
 # NeurIPS 2026 Smart Buildings — Bài tập lớn Học máy
 
 - **Cuộc thi Kaggle:** [NeurIPS 2026 Smart Buildings](https://www.kaggle.com/competitions/neurips-2026-smart-buildings/)
-- **Tên đội Kaggle:** _[Điền sau]_
+- **Tên đội Kaggle:** INT3405E2_GoodTeam
 
 ## Thành viên và vai trò
 
 | Thành viên | Họ và tên | Vai trò |
 |---|---|---|
-| TV1 | _[Điền sau]_ | _[Điền sau]_ |
-| TV2 | _[Điền sau]_ | _[Điền sau]_ |
-| TV3 | _[Điền sau]_ | _[Điền sau]_ |
+| TV1 | Bùi Mạnh Dũng |  |
+| TV2 | Đào Trọng Vinh |  |
+| TV3 | Đỗ Huy Hiếu |  |
 
 ## Yêu cầu môi trường & Cài đặt
 
@@ -51,12 +51,6 @@ Từ thư mục `starter-kit` (sau khi đã kích hoạt `.venv`):
 - `src/`: Mã nguồn mô hình / policy của nhóm.
 - `results_logs/`: Nhật ký nhỏ do nhóm tự ghi (`submissions_log.csv`, `runtime_log.csv`).
 - `docs/`: Tài liệu tham khảo và ghi chú của nhóm.
-
-## Quy tắc làm việc nhóm
-
-- Repository ở chế độ **Private**. Tuyệt đối **không chia sẻ code ra ngoài nhóm** (tuân thủ luật cuộc thi).
-- Không đưa lên Git các file/thư mục nặng hoặc môi trường: `.venv`, `results/`, `data/`, `*.csv` (trừ `results_logs/*.csv`), `*.pkl`, `*.pt`, `*.zip`.
-- Mỗi thành viên làm việc trên nhánh riêng (`tv1-...`, `tv2-...`, `tv3-...`), sau đó tạo Pull Request / kiểm tra rồi gộp vào `main`.
 
 ## Link dữ liệu (Google Drive)
 
