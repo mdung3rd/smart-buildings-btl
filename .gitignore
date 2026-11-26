@@ -222,9 +222,13 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 # --- Dự án BTL ---
+.venv/
+starter-kit/.venv/
 starter-kit/smart_buildings/results/
 results/
 data/
+*.pkl
 *.pt
 *.pth
 *.zip
+.ipynb_checkpoints/
