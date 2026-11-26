@@ -7,9 +7,9 @@
 
 | Thành viên | Họ và tên | Vai trò |
 |---|---|---|
-| TV1 | Bùi Mạnh Dũng |  |
-| TV2 | Đào Trọng Vinh |  |
-| TV3 | Đỗ Huy Hiếu |  |
+| TV1 | Đào Trọng Vinh |  |
+| TV2 | Đỗ Huy Hiếu |  |
+| TV3 | Bùi Mạnh Dũng |  |
 
 ## Yêu cầu môi trường & Cài đặt
 
