@@ -30,7 +30,10 @@ from typing import (
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT_ROOT))
+REPO_ROOT = Path(__file__).resolve().parents[2]
+for _path in (str(PROJECT_ROOT), str(REPO_ROOT)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 import gin
 import matplotlib.pyplot as plt
@@ -45,6 +48,7 @@ from smart_buildings.baselines.pid import PIDPolicy
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
+from src.tv2_learned import TV2LearnedPolicy
 
 # Gin registration imports. These are intentionally kept even if not directly
 # referenced below, because gin needs the configurables to be imported before
@@ -90,6 +94,7 @@ from smart_buildings.smart_control.utils.scenario_generator import (
 # There is no learned baseline, and no policy here requires torch.
 POLICY_MAP: dict[str, type[Any]] = {
     "transfer": TransferPolicy,
+    "tv2_learned": TV2LearnedPolicy,
     # The baseline set.
     "bang_bang": BangBangPolicy,
     "fixed_setpoint": FixedSetpointPolicy,
