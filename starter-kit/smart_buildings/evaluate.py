@@ -31,6 +31,7 @@ import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(PROJECT_ROOT.parent))
 
 import gin
 import matplotlib.pyplot as plt
@@ -45,6 +46,11 @@ from smart_buildings.baselines.pid import PIDPolicy
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
+
+try:
+    from src.tv1_rules import TV1RulesPolicy
+except ImportError:
+    TV1RulesPolicy = None
 
 # Gin registration imports. These are intentionally kept even if not directly
 # referenced below, because gin needs the configurables to be imported before
@@ -90,6 +96,8 @@ from smart_buildings.smart_control.utils.scenario_generator import (
 # There is no learned baseline, and no policy here requires torch.
 POLICY_MAP: dict[str, type[Any]] = {
     "transfer": TransferPolicy,
+    # TV1 Policy
+    **({"tv1_rules": TV1RulesPolicy} if TV1RulesPolicy is not None else {}),
     # The baseline set.
     "bang_bang": BangBangPolicy,
     "fixed_setpoint": FixedSetpointPolicy,
