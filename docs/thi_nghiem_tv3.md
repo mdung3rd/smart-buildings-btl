@@ -46,3 +46,70 @@
 | `building_train_1 / phoenix_5` | -243.25 | **-228.39** | -351.54 | -243.25 (-6.51%) | -252.09 (-10.38%) | `tv3_worst` |
 | `building_train_1 / singapore_8` | **-73.34** | -85.80 | -172.15 | -96.63 (-12.62%) | -93.34 (-8.79%) | `pid_water` |
 | **Tổng 5 scenario** | -1174.22 | -1120.25 | -1478.72 | -1099.86 (+1.82%) | **-1085.89** (+3.07%) | `tv3_rh05` |
+
+## Fairbanks trên 6 tòa nhà (2016 bước)
+
+Đơn vị: total reward. Trong ngoặc của `tv3_rh05` là mức thay đổi % so với `tv3_worst` (dương là gần 0 hơn, tức tốt hơn).
+
+| Scenario | `pid_water` | `tv3_worst` | `tv3_rh05` | `tv3_rh05` so với `tv3_worst` (%) | Policy tốt nhất |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `building_train_1 / fairbanks_1` | -763.39 | -759.56 | **-677.16** | +10.85% | `tv3_rh05` |
+| `building_train_2 / fairbanks_2` | **-274.30** | -292.88 | -356.33 | -21.66% | `pid_water` |
+| `building_train_4 / fairbanks_4` | -64.12 | **-18.97** | -22.66 | -19.45% | `tv3_worst` |
+| `building_train_5 / fairbanks_5` | -27.84 | **-15.90** | -18.13 | -14.03% | `tv3_worst` |
+| `building_train_7 / fairbanks_7` | -114.74 | **-60.19** | -64.75 | -7.58% | `tv3_worst` |
+| `building_train_8 / fairbanks_8` | **-161.71** | -255.47 | -272.50 | -6.67% | `pid_water` |
+| **Tổng 6 scenario** | -1406.10 | **-1402.97** | -1411.53 | -0.61% | `tv3_worst` |
+
+## tv3_worst so với pid_water trên 30 scenario (2016 bước)
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương là `tv3_worst` gần 0 hơn, tức tốt hơn).
+
+- **Tổng 30 scenario:** `pid_water` = **-3640.96**, `tv3_worst` = -3745.20 (chênh **-2.86%**).
+- **Số scenario `tv3_worst` tốt hơn `pid_water`:** `15 / 30`.
+- **Tổng thời gian chạy:** `125.88` phút (`7,553.05` giây).
+
+### Tổng theo từng trạm thời tiết (5 trạm)
+
+| Trạm thời tiết | `pid_water` | `tv3_worst` | Chênh % |
+| --- | ---: | ---: | ---: |
+| `atlanta` | **-380.55** | -401.68 | -5.55% |
+| `denver` | -414.21 | **-359.93** | +13.10% |
+| `fairbanks` | -1406.10 | **-1402.97** | +0.22% |
+| `phoenix` | **-865.55** | -884.30 | -2.17% |
+| `singapore` | **-574.55** | -696.32 | -21.19% |
+
+### Kết quả chi tiết 30 scenario
+
+| Scenario | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / atlanta_2` | -39.30 | **-33.40** | +15.01% | `tv3_worst` |
+| `building_train_2 / atlanta_3` | -40.18 | **-24.39** | +39.30% | `tv3_worst` |
+| `building_train_4 / atlanta_5` | **-56.28** | -69.62 | -23.70% | `pid_water` |
+| `building_train_5 / atlanta_6` | **-96.48** | -159.55 | -65.37% | `pid_water` |
+| `building_train_7 / atlanta_8` | -102.09 | **-59.39** | +41.83% | `tv3_worst` |
+| `building_train_8 / atlanta_1` | **-46.22** | -55.33 | -19.71% | `pid_water` |
+| `building_train_1 / denver_7` | -54.94 | **-13.10** | +76.16% | `tv3_worst` |
+| `building_train_2 / denver_8` | -95.93 | **-74.59** | +22.25% | `tv3_worst` |
+| `building_train_4 / denver_2` | -98.48 | **-40.71** | +58.66% | `tv3_worst` |
+| `building_train_5 / denver_3` | **-86.98** | -98.81 | -13.60% | `pid_water` |
+| `building_train_7 / denver_5` | **-32.79** | -43.26 | -31.93% | `pid_water` |
+| `building_train_8 / denver_6` | **-45.09** | -89.46 | -98.40% | `pid_water` |
+| `building_train_1 / fairbanks_1` | -763.39 | **-759.56** | +0.50% | `tv3_worst` |
+| `building_train_2 / fairbanks_2` | **-274.30** | -292.88 | -6.77% | `pid_water` |
+| `building_train_4 / fairbanks_4` | -64.12 | **-18.97** | +70.41% | `tv3_worst` |
+| `building_train_5 / fairbanks_5` | -27.84 | **-15.90** | +42.89% | `tv3_worst` |
+| `building_train_7 / fairbanks_7` | -114.74 | **-60.19** | +47.54% | `tv3_worst` |
+| `building_train_8 / fairbanks_8` | **-161.71** | -255.47 | -57.98% | `pid_water` |
+| `building_train_1 / phoenix_5` | -243.25 | **-228.39** | +6.11% | `tv3_worst` |
+| `building_train_2 / phoenix_6` | **-186.65** | -194.44 | -4.17% | `pid_water` |
+| `building_train_4 / phoenix_8` | -32.96 | **-26.57** | +19.39% | `tv3_worst` |
+| `building_train_5 / phoenix_1` | -64.81 | **-62.03** | +4.29% | `tv3_worst` |
+| `building_train_7 / phoenix_3` | **-52.04** | -83.72 | -60.88% | `pid_water` |
+| `building_train_8 / phoenix_4` | **-285.84** | -289.15 | -1.16% | `pid_water` |
+| `building_train_1 / singapore_8` | **-73.34** | -85.80 | -16.99% | `pid_water` |
+| `building_train_2 / singapore_1` | -46.72 | **-46.34** | +0.81% | `tv3_worst` |
+| `building_train_4 / singapore_3` | **-77.92** | -92.37 | -18.54% | `pid_water` |
+| `building_train_5 / singapore_4` | **-158.99** | -225.73 | -41.98% | `pid_water` |
+| `building_train_7 / singapore_6` | **-61.50** | -94.73 | -54.03% | `pid_water` |
+| `building_train_8 / singapore_7` | -156.08 | **-151.35** | +3.03% | `tv3_worst` |
