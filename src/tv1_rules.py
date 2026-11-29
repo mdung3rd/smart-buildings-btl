@@ -1,15 +1,15 @@
-"""TV1: Rule-based HVAC Control Policy (Đào Trọng Vinh).
+"""TV1: Rule-based & Physical Optimization HVAC Policy (Đào Trọng Vinh).
 
-Hướng tiếp cận của TV1:
-- Thiết kế hệ luật điều khiển dựa trên vật lý của hệ thống HVAC.
-- Kế thừa và mở rộng từ PIDWaterResetPolicy (baseline mạnh nhất của BTC:
-  kết hợp Worst-zone AHU tracking, Economizer hồi khí, Proportional Reheat và Demand Water Reset).
-- Cải tiến:
-  1. USE_SENSOR_BAND = True: bám sát trực tiếp ngưỡng comfort của từng zone từ sensor
-     thay vì tính áng chừng theo giờ, tránh bị phạt sai số biên.
-  2. Pre-conditioning (khởi động sớm trước giờ comfort): nâng/hạ nhiệt trước 30-60 phút
-     khi sắp đến giờ làm việc để tránh phạt bậc 2 (quadratic penalty) khi người bắt đầu vào phòng.
-  3. Tối ưu nhiệt độ nước nóng (water reset) và van reheat chống lãng phí năng lượng ban đêm.
+Cải tiến dựa trên PIDWaterResetPolicy:
+1. USE_SENSOR_BAND = True: Bám sát ngưỡng comfort thực tế từ cảm biến.
+2. Smart Worst-Zone Tracking:
+   - Trong giờ làm việc: Điều khiển theo Worst Zone để tránh bị phạt nặng bậc 2 (>5K).
+   - Ngoài giờ (đêm / cuối tuần): Điều khiển theo Average Zone để AHU không bị bật tắt
+     vô ích chỉ vì 1 zone rìa, tiết kiệm tối đa điện quạt và gas.
+3. Pre-conditioning 2 chiều:
+   - Sáng sớm nếu trời lạnh: Mồi nhiệt nước ấm trước giờ làm việc.
+   - Sáng sớm nếu trời nóng: Mồi gió mát trước giờ làm việc.
+4. Unoccupied Night Setback: Ép quạt về mức tối thiểu khi tòa nhà trong dải an toàn.
 """
 
 from collections.abc import Mapping
@@ -24,13 +24,13 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
 
     name = "tv1_rules"
 
-    # 1. Bật đọc dải comfort từ sensor thực tế của từng zone
+    # Đọc dải comfort trực tiếp từ sensor của từng zone
     USE_SENSOR_BAND = True
 
-    # 2. Các tham số luật vật lý
-    RESET_FULL_K = 3.5              # Nhạy hơn với độ lệch nhiệt độ (mặc định 4.0)
+    # Tham số reset nước nóng
+    RESET_FULL_K = 3.5
     RESET_EFFORT_WEIGHT = 1.0
-    RESET_EFFORT_QUANTILE = 0.25    # Quartile kiểm soát bão hòa quạt
+    RESET_EFFORT_QUANTILE = 0.25
 
     def __init__(
         self,
@@ -39,38 +39,78 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
     ) -> None:
         super().__init__(building_meta_data, action_spec)
 
-        # Trích xuất thêm các sensor đặc thù nếu cần (occupancy, comfort flags, v.v.)
-        obs_names = building_meta_data.get("observation_field_names", [])
-        self.obs_name_to_idx = {name: i for i, name in enumerate(obs_names)}
+        self.obs_names = building_meta_data.get("observation_field_names", [])
+        self.obs_map = {name: i for i, name in enumerate(self.obs_names)}
+        self.comfort_mode_soon_idx = self.obs_map.get("comfort_mode_soon_flag")
 
-        # Cờ báo hiệu sắp đến giờ làm việc (nếu có trong observation)
-        self.comfort_mode_soon_idx = self.obs_name_to_idx.get("comfort_mode_soon_flag")
-        self.occupancy_idx = self.obs_name_to_idx.get("occupancy_sensor")
+    def _ahu_error(self, obs: np.ndarray, ctrl, low: float, high: float) -> float:
+        """Kiểm soát thông minh: Giờ làm việc ưu tiên Worst Zone, ngoài giờ ưu tiên Average."""
+        hour, day = self._get_hour_and_day(obs)
+        is_work_hour = day < 5 and self.morning_start_hour <= hour < self.evening_start_hour
+
+        if is_work_hour:
+            return self._worst_zone_error(obs, ctrl, low, high)
+        temps = [self._denormalize_zone_temp(obs[j]) for j in ctrl["zone_obs_indices"]]
+        return self._deadband_error(float(np.mean(temps)), low, high)
+
+    def _get_cooling_shortfall(self, obs: np.ndarray, low: float, high: float) -> float:
+        """Đo mức độ bị quá nhiệt (nóng) trung bình của các zone."""
+        shortfalls = []
+        for ctrl in self.ahu_controllers:
+            for vav_id, obs_idx, _ in ctrl["zones"]:
+                _lo, hi = self._zone_band(obs, vav_id, low, high)
+                temp = self._denormalize_zone_temp(obs[obs_idx])
+                shortfalls.append(max(0.0, temp - hi))
+        return float(np.mean(shortfalls)) if shortfalls else 0.0
 
     def get_action(self, obs: np.ndarray) -> dict[str, np.ndarray]:
-        """Tính toán action hybrid cho bước hiện tại dựa trên hệ luật."""
-        # 1. Lấy action cơ sở từ hệ PID + Economizer + Proportional Reheat + Water Reset
         action = super().get_action(obs)
+        cont = action["continuous_action"]
+        disc = action["discrete_action"]
 
-        # 2. Áp dụng các quy tắc tối ưu vật lý riêng của TV1:
-        # Kiểm tra xem có đang ngoài giờ làm việc hay không
         hour, day = self._get_hour_and_day(obs)
         is_workday = day < 5
         is_work_hours = is_workday and (self.morning_start_hour <= hour < self.evening_start_hour)
 
-        # Cờ dự đoán sắp tới giờ làm việc (pre-conditioning 1 tiếng trước giờ làm việc)
-        is_pre_conditioning = is_workday and (hour == self.morning_start_hour - 1)
+        # Cờ chuẩn bị trước giờ làm việc 1 tiếng (hoặc theo sensor)
+        is_pre_cond = is_workday and (hour == self.morning_start_hour - 1)
         if self.comfort_mode_soon_idx is not None and obs[self.comfort_mode_soon_idx] > 0.5:
-            is_pre_conditioning = True
+            is_pre_cond = True
 
-        # Nếu trong giai đoạn Pre-conditioning vào sáng sớm:
-        # Bật quạt nhẹ hoặc tăng lưu lượng để chuẩn bị đưa nhiệt độ vào band
-        if is_pre_conditioning and not is_work_hours:
-            cont = action["continuous_action"]
-            # Đảm bảo van reheat và cấp nhiệt nhẹ nhàng thức dậy
-            if self.water_temp_idx is not None and cont[self.water_temp_idx] <= -0.5:
-                # Đặt nhiệt độ nước nóng sẵn sàng ở mức ấm (~0.0 là mức giữa)
-                cont[self.water_temp_idx] = np.float32(-0.2)
+        comfort_low, comfort_high = self.comfort_temp_window
 
-        # Trả về action đã được tối ưu
-        return action
+        # 1. Pre-conditioning sáng sớm (chỉ ngày làm việc và trước giờ làm)
+        if is_pre_cond and not is_work_hours:
+            heat_shortfall = self._heating_shortfall(obs, comfort_low, comfort_high)
+            cool_shortfall = self._get_cooling_shortfall(obs, comfort_low, comfort_high)
+
+            # Trường hợp A: Trời lạnh, mồi nhiệt sưởi
+            if heat_shortfall > 0.3:
+                if self.water_temp_idx is not None:
+                    cont[self.water_temp_idx] = np.maximum(cont[self.water_temp_idx], np.float32(0.0))
+                if self.water_pressure_idx is not None:
+                    cont[self.water_pressure_idx] = np.maximum(cont[self.water_pressure_idx], np.float32(-0.5))
+                if 0 <= self.water_discrete_idx < self.n_discrete:
+                    disc[self.water_discrete_idx] = 1
+
+            # Trường hợp B: Trời nóng, mồi làm mát
+            elif cool_shortfall > 0.3:
+                for ctrl in self.ahu_controllers:
+                    cont[ctrl["temp_idx"]] = np.minimum(cont[ctrl["temp_idx"]], np.float32(-0.2))
+                    if ctrl["pressure_idx"] is not None:
+                        cont[ctrl["pressure_idx"]] = np.maximum(cont[ctrl["pressure_idx"]], np.float32(-0.5))
+                    disc[ctrl["run_discrete_idx"]] = 1
+
+        # 2. Ban đêm và cuối tuần (Unoccupied Night Setback)
+        if not is_work_hours and not is_pre_cond:
+            eco_low, eco_high = self.eco_temp_window
+            heat_err = self._heating_shortfall(obs, eco_low, eco_high)
+            cool_err = self._get_cooling_shortfall(obs, eco_low, eco_high)
+
+            # Nếu toàn bộ tòa nhà đang an toàn trong eco-band:
+            if heat_err == 0.0 and cool_err == 0.0:
+                for p_idx in self.pressure_indices:
+                    if p_idx is not None:
+                        cont[p_idx] = np.float32(-1.0)
+
+        return {"continuous_action": cont, "discrete_action": disc}
