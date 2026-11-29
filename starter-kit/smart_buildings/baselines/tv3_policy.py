@@ -76,3 +76,20 @@ class TV3Layer3(PIDProportionalReheatPolicy):
     @property
     def name(self) -> str:
         return "tv3_l3"
+
+class TV3Reheat1(PIDWaterResetPolicy):
+    USE_WORST_ZONE = True
+    REHEAT_FULL_K = 1.0
+
+    @property
+    def name(self) -> str:
+        return "tv3_rh1"
+
+
+class TV3Reheat05(PIDWaterResetPolicy):
+    USE_WORST_ZONE = True
+    REHEAT_FULL_K = 0.5
+
+    @property
+    def name(self) -> str:
+        return "tv3_rh05"

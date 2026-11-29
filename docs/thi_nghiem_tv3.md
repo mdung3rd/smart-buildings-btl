@@ -32,3 +32,17 @@
 
 - Chỉ 3 scenario, 7 ngày; chưa biết các chênh lệch dưới 1% có phải nhiễu hay không.
 - Cần xác nhận ứng viên tốt nhất ở 8640 bước trên nhiều scenario hơn trước khi dùng cho bài nộp.
+
+
+## 5 khí hậu trên building_train_1 (2016 bước)
+
+Đơn vị: total reward. Trong ngoặc của `tv3_rh1` và `tv3_rh05` là mức thay đổi % so với `tv3_worst` (dương là gần 0 hơn, tức tốt hơn).
+
+| Scenario | `pid_water` | `tv3_worst` | `tv3_l1` | `tv3_rh1` | `tv3_rh05` | Policy tốt nhất |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `building_train_1 / atlanta_2` | -39.30 | -33.40 | -92.21 | **-30.70** (+8.08%) | -33.29 (+0.33%) | `tv3_rh1` |
+| `building_train_1 / denver_7` | -54.94 | **-13.10** | -214.05 | -43.03 (-228.47%) | -30.01 (-129.08%) | `tv3_worst` |
+| `building_train_1 / fairbanks_1` | -763.39 | -759.56 | **-648.77** | -686.25 (+9.65%) | -677.16 (+10.85%) | `tv3_l1` |
+| `building_train_1 / phoenix_5` | -243.25 | **-228.39** | -351.54 | -243.25 (-6.51%) | -252.09 (-10.38%) | `tv3_worst` |
+| `building_train_1 / singapore_8` | **-73.34** | -85.80 | -172.15 | -96.63 (-12.62%) | -93.34 (-8.79%) | `pid_water` |
+| **Tổng 5 scenario** | -1174.22 | -1120.25 | -1478.72 | -1099.86 (+1.82%) | **-1085.89** (+3.07%) | `tv3_rh05` |

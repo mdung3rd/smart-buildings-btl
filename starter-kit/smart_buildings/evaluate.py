@@ -45,7 +45,7 @@ from smart_buildings.baselines.pid import PIDPolicy
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
-from smart_buildings.baselines.tv3_policy import TV3Policy, TV3BandOnly, TV3WorstOnly, TV3Reset2, TV3Reset8, TV3Layer1, TV3Layer2, TV3Layer3
+from smart_buildings.baselines.tv3_policy import TV3Policy, TV3BandOnly, TV3WorstOnly, TV3Reset2, TV3Reset8, TV3Layer1, TV3Layer2, TV3Layer3, TV3Reheat1, TV3Reheat05
 
 # Gin registration imports. These are intentionally kept even if not directly
 # referenced below, because gin needs the configurables to be imported before
@@ -104,6 +104,8 @@ POLICY_MAP: dict[str, type[Any]] = {
     "tv3_l1": TV3Layer1,
     "tv3_l2": TV3Layer2,
     "tv3_l3": TV3Layer3,
+    "tv3_rh1": TV3Reheat1,
+    "tv3_rh05": TV3Reheat05,
     # Runnable reference, not part of the baseline set.
     "all_off": AllOffPolicy,
 }
