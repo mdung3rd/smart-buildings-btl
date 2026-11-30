@@ -155,3 +155,36 @@
 - `tv3_worst`: **-3227.33** (+8.22%)
 - Số scenario `tv3_worst` thắng: `7 / 12`
 - Ghi chú: hướng thắng/thua của `11 / 12` scenario trùng với kết quả 2016 bước chạy trên máy cá nhân; riêng `building_train_5 / denver_3` khác chiều (2016 bước: `pid_water` thắng `-86.98` so với `-98.81`; 8640 bước: `tv3_worst` thắng `-282.32` so với `-370.40`).
+
+## Kaggle, 8640 bước, phần 2 (6 scenario Fairbanks): pid_water vs tv3_worst
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / fairbanks_1` | -2607.41 | **-2555.37** | +2.00% | `tv3_worst` |
+| `building_train_2 / fairbanks_2` | **-780.80** | -862.67 | -10.49% | `pid_water` |
+| `building_train_4 / fairbanks_4` | -284.49 | **-79.35** | +72.11% | `tv3_worst` |
+| `building_train_5 / fairbanks_5` | -145.84 | **-62.88** | +56.88% | `tv3_worst` |
+| `building_train_7 / fairbanks_7` | -461.09 | **-386.00** | +16.29% | `tv3_worst` |
+| `building_train_8 / fairbanks_8` | **-962.65** | -1354.36 | -40.69% | `pid_water` |
+| **Tổng 6 scenario** | **-5242.28** | -5300.63 | -1.11% | `pid_water` |
+
+- Tổng thời gian chạy phần 2 (Fairbanks): `196.96` phút (`3.28` giờ).
+
+### Cộng dồn phần 0, 1, 2 (18 scenario)
+
+- `pid_water`: `-8758.74`
+- `tv3_worst`: **-8527.96** (+2.63%)
+- Số scenario `tv3_worst` thắng: `11 / 18`
+
+### Kết quả theo tòa nhà qua 3 trạm
+
+| Tòa nhà | Atlanta | Denver | Fairbanks | Số trạm `tv3_worst` thắng |
+| --- | --- | --- | --- | ---: |
+| `building_train_1` | Thắng (+26.33%) | Thắng (+73.01%) | Thắng (+2.00%) | 3 / 3 |
+| `building_train_2` | Thắng (+35.42%) | Thắng (+30.00%) | Thua (-10.49%) | 2 / 3 |
+| `building_train_4` | Thua (-26.72%) | Thắng (+41.10%) | Thắng (+72.11%) | 2 / 3 |
+| `building_train_5` | Thua (-69.16%) | Thắng (+23.78%) | Thắng (+56.88%) | 2 / 3 |
+| `building_train_7` | Thắng (+25.84%) | Thua (-31.88%) | Thắng (+16.29%) | 2 / 3 |
+| `building_train_8` | Thua (-37.35%) | Thua (-39.57%) | Thua (-40.69%) | 0 / 3 |
