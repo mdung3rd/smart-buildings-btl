@@ -113,3 +113,22 @@
 | `building_train_5 / singapore_4` | **-158.99** | -225.73 | -41.98% | `pid_water` |
 | `building_train_7 / singapore_6` | **-61.50** | -94.73 | -54.03% | `pid_water` |
 | `building_train_8 / singapore_7` | -156.08 | **-151.35** | +3.03% | `tv3_worst` |
+
+## Kaggle, 8640 bước, phần 0 (6 scenario Atlanta): pid_water vs tv3_worst
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / atlanta_2` | -212.35 | **-156.44** | +26.33% | `tv3_worst` |
+| `building_train_2 / atlanta_3` | -172.55 | **-111.43** | +35.42% | `tv3_worst` |
+| `building_train_4 / atlanta_5` | **-255.79** | -324.13 | -26.72% | `pid_water` |
+| `building_train_5 / atlanta_6` | **-262.24** | -443.61 | -69.16% | `pid_water` |
+| `building_train_7 / atlanta_8` | -408.00 | **-302.59** | +25.84% | `tv3_worst` |
+| `building_train_8 / atlanta_1` | **-258.39** | -354.91 | -37.35% | `pid_water` |
+| **Tổng 6 scenario** | **-1569.32** | -1693.11 | -7.89% | `pid_water` |
+
+- Số scenario `tv3_worst` thắng: `3 / 6` (`building_train_1 / atlanta_2`, `building_train_2 / atlanta_3`, `building_train_7 / atlanta_8`).
+- Tổng `tv3_worst` (`-1693.11`) kém `pid_water` (`-1569.32`) khoảng `7.9%` (`-7.89%`).
+- Tổng thời gian chạy: `189.96` phút (`3.17` giờ).
+- Ghi chú: hướng thắng/thua của 6 tòa nhà này trùng với kết quả 2016 bước chạy trên máy cá nhân.
