@@ -132,3 +132,26 @@
 - Tổng `tv3_worst` (`-1693.11`) kém `pid_water` (`-1569.32`) khoảng `7.9%` (`-7.89%`).
 - Tổng thời gian chạy: `189.96` phút (`3.17` giờ).
 - Ghi chú: hướng thắng/thua của 6 tòa nhà này trùng với kết quả 2016 bước chạy trên máy cá nhân.
+
+## Kaggle, 8640 bước, phần 1 (6 scenario Denver): pid_water vs tv3_worst
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / denver_7` | -267.40 | **-72.17** | +73.01% | `tv3_worst` |
+| `building_train_2 / denver_8` | -356.90 | **-249.84** | +30.00% | `tv3_worst` |
+| `building_train_4 / denver_2` | -465.60 | **-274.25** | +41.10% | `tv3_worst` |
+| `building_train_5 / denver_3` | -370.40 | **-282.32** | +23.78% | `tv3_worst` |
+| `building_train_7 / denver_5` | **-310.19** | -409.09 | -31.88% | `pid_water` |
+| `building_train_8 / denver_6` | **-176.65** | -246.55 | -39.57% | `pid_water` |
+| **Tổng 6 scenario** | -1947.14 | **-1534.22** | +21.21% | `tv3_worst` |
+
+- Tổng thời gian chạy phần 1 (Denver): `188.72` phút (`3.15` giờ).
+
+### Cộng dồn phần 0 và 1 (12 scenario)
+
+- `pid_water`: `-3516.46`
+- `tv3_worst`: **-3227.33** (+8.22%)
+- Số scenario `tv3_worst` thắng: `7 / 12`
+- Ghi chú: hướng thắng/thua của `11 / 12` scenario trùng với kết quả 2016 bước chạy trên máy cá nhân; riêng `building_train_5 / denver_3` khác chiều (2016 bước: `pid_water` thắng `-86.98` so với `-98.81`; 8640 bước: `tv3_worst` thắng `-282.32` so với `-370.40`).
