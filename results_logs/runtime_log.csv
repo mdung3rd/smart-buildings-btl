@@ -3,3 +3,4 @@ date,member,notebook,version,runtime_hours,gpu_or_cpu,notes
 2026-11-30,tv3,tv3-evaluate-do-gio,"phan1 (Denver, 8640 buoc)",3.15,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"
 2026-11-30,tv3,tv3-evaluate-do-gio,"phan2 (Fairbanks, 8640 buoc)",3.28,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"
 2026-12-01,tv3,tv3-evaluate-do-gio,"phan3 (Phoenix, 8640 buoc)",3.09,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"
+2026-12-01,tv3,tv3-evaluate-do-gio,"phan4 (Singapore, 8640 buoc)",3.12,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"

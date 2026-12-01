@@ -154,7 +154,7 @@
 - `pid_water`: `-3516.46`
 - `tv3_worst`: **-3227.33** (+8.22%)
 - Số scenario `tv3_worst` thắng: `7 / 12`
-- Ghi chú: hướng thắng/thua của `11 / 12` scenario trùng với kết quả 2016 bước chạy trên máy cá nhân; riêng `building_train_5 / denver_3` khác chiều (2016 bước: `pid_water` thắng `-86.98` so với `-98.81`; 8640 bước: `tv3_worst` thắng `-282.32` so với `-370.40`).
+- Ghi chú: Trên 30 scenario, 27 cùng hướng thắng/thua với kết quả 2016 bước và 3 đổi hướng: `building_train_5/denver_3` (2016: -13.60%, 8640: +23.78%), `building_train_8/phoenix_4` (2016: -1.16%, 8640: +8.39%), `building_train_2/singapore_1` (2016: +0.81%, 8640: -6.04%).
 
 ## Kaggle, 8640 bước, phần 2 (6 scenario Fairbanks): pid_water vs tv3_worst
 
@@ -223,3 +223,48 @@
 | `building_train_8` | Thua (-37.35%) | Thua (-39.57%) | Thua (-40.69%) | Thắng (+8.39%) | 1 / 4 |
 
 - Ghi chú: ở 2016 bước `building_train_8 / phoenix_4` thua `pid_water` 1.16%, còn ở 8640 bước thắng 8.39%; các cặp khác giữ nguyên hướng.
+
+## Kaggle, 8640 bước, phần 4 (6 scenario Singapore): pid_water vs tv3_worst
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / singapore_8` | **-254.55** | -265.30 | -4.22% | `pid_water` |
+| `building_train_2 / singapore_1` | **-230.78** | -244.72 | -6.04% | `pid_water` |
+| `building_train_4 / singapore_3` | **-301.80** | -363.64 | -20.49% | `pid_water` |
+| `building_train_5 / singapore_4` | **-700.87** | -791.24 | -12.89% | `pid_water` |
+| `building_train_7 / singapore_6` | **-300.68** | -445.69 | -48.23% | `pid_water` |
+| `building_train_8 / singapore_7` | -535.32 | **-531.09** | +0.79% | `tv3_worst` |
+| **Tổng 6 scenario** | **-2324.00** | -2641.68 | -13.67% | `pid_water` |
+
+- Tổng thời gian chạy phần 4 (Singapore): `187.19` phút (`3.12` giờ).
+
+## Tổng hợp 30 scenario ở 8640 bước (Kaggle)
+
+- **Tổng 30 scenario:** `pid_water` = `-15000.29`, `tv3_worst` = **-14815.20** (`+1.23%`).
+- **Số scenario `tv3_worst` thắng:** `16 / 30`.
+- **Tổng thời gian chạy 5 phần:** `948.47` phút (`15.81` giờ).
+
+### Tổng theo trạm thời tiết (5 trạm)
+
+| Trạm thời tiết | `pid_water` | `tv3_worst` | Chênh % | Số scenario thắng | Thời gian (phút) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `atlanta` (phần 0) | **-1569.32** | -1693.11 | -7.89% | 3 / 6 | 189.96 |
+| `denver` (phần 1) | -1947.14 | **-1534.22** | +21.21% | 4 / 6 | 188.72 |
+| `fairbanks` (phần 2) | **-5242.28** | -5300.63 | -1.11% | 4 / 6 | 196.96 |
+| `phoenix` (phần 3) | -3917.55 | **-3645.56** | +6.94% | 4 / 6 | 185.64 |
+| `singapore` (phần 4) | **-2324.00** | -2641.68 | -13.67% | 1 / 6 | 187.19 |
+| **Tổng 5 trạm** | -15000.29 | **-14815.20** | +1.23% | 16 / 30 | 948.47 |
+
+### Tổng theo tòa nhà (6 tòa nhà, cộng qua 5 trạm)
+
+| Tòa nhà | `pid_water` | `tv3_worst` | Chênh % | Số trạm thắng |
+| --- | ---: | ---: | ---: | ---: |
+| `building_train_1` | -4434.64 | **-4059.44** | +8.46% | 4 / 5 |
+| `building_train_2` | **-2128.42** | -2130.48 | -0.10% | 2 / 5 |
+| `building_train_4` | -1568.96 | **-1129.61** | +28.00% | 3 / 5 |
+| `building_train_5` | -1764.52 | **-1744.66** | +1.13% | 3 / 5 |
+| `building_train_7` | **-1852.84** | -2056.76 | -11.01% | 2 / 5 |
+| `building_train_8` | **-3250.91** | -3694.25 | -13.64% | 2 / 5 |
+| **Tổng 6 tòa nhà** | -15000.29 | **-14815.20** | +1.23% | 16 / 30 |
