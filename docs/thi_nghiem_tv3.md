@@ -188,3 +188,38 @@
 | `building_train_5` | Thua (-69.16%) | Thắng (+23.78%) | Thắng (+56.88%) | 2 / 3 |
 | `building_train_7` | Thắng (+25.84%) | Thua (-31.88%) | Thắng (+16.29%) | 2 / 3 |
 | `building_train_8` | Thua (-37.35%) | Thua (-39.57%) | Thua (-40.69%) | 0 / 3 |
+
+## Kaggle, 8640 bước, phần 3 (6 scenario Phoenix): pid_water vs tv3_worst
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | Chênh % | Policy tốt hơn |
+| --- | ---: | ---: | ---: | --- |
+| `building_train_1 / phoenix_5` | -1092.93 | **-1010.16** | +7.57% | `tv3_worst` |
+| `building_train_2 / phoenix_6` | **-587.39** | -661.82 | -12.67% | `pid_water` |
+| `building_train_4 / phoenix_8` | -261.28 | **-88.24** | +66.23% | `tv3_worst` |
+| `building_train_5 / phoenix_1` | -285.17 | **-164.61** | +42.28% | `tv3_worst` |
+| `building_train_7 / phoenix_3` | **-372.88** | -513.39 | -37.68% | `pid_water` |
+| `building_train_8 / phoenix_4` | -1317.90 | **-1207.34** | +8.39% | `tv3_worst` |
+| **Tổng 6 scenario** | -3917.55 | **-3645.56** | +6.94% | `tv3_worst` |
+
+- Tổng thời gian chạy phần 3 (Phoenix): `185.64` phút (`3.09` giờ).
+
+### Cộng dồn phần 0, 1, 2, 3 (24 scenario)
+
+- `pid_water`: `-12676.29`
+- `tv3_worst`: **-12173.52** (+3.97%)
+- Số scenario `tv3_worst` thắng: `15 / 24`
+
+### Kết quả theo tòa nhà qua 4 trạm
+
+| Tòa nhà | Atlanta | Denver | Fairbanks | Phoenix | Số trạm `tv3_worst` thắng |
+| --- | --- | --- | --- | --- | ---: |
+| `building_train_1` | Thắng (+26.33%) | Thắng (+73.01%) | Thắng (+2.00%) | Thắng (+7.57%) | 4 / 4 |
+| `building_train_2` | Thắng (+35.42%) | Thắng (+30.00%) | Thua (-10.49%) | Thua (-12.67%) | 2 / 4 |
+| `building_train_4` | Thua (-26.72%) | Thắng (+41.10%) | Thắng (+72.11%) | Thắng (+66.23%) | 3 / 4 |
+| `building_train_5` | Thua (-69.16%) | Thắng (+23.78%) | Thắng (+56.88%) | Thắng (+42.28%) | 3 / 4 |
+| `building_train_7` | Thắng (+25.84%) | Thua (-31.88%) | Thắng (+16.29%) | Thua (-37.68%) | 2 / 4 |
+| `building_train_8` | Thua (-37.35%) | Thua (-39.57%) | Thua (-40.69%) | Thắng (+8.39%) | 1 / 4 |
+
+- Ghi chú: ở 2016 bước `building_train_8 / phoenix_4` thua `pid_water` 1.16%, còn ở 8640 bước thắng 8.39%; các cặp khác giữ nguyên hướng.
