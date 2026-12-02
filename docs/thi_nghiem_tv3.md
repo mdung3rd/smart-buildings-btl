@@ -268,3 +268,20 @@
 | `building_train_7` | **-1852.84** | -2056.76 | -11.01% | 2 / 5 |
 | `building_train_8` | **-3250.91** | -3694.25 | -13.64% | 2 / 5 |
 | **Tổng 6 tòa nhà** | -15000.29 | **-14815.20** | +1.23% | 16 / 30 |
+
+## Kaggle, 8640 bước, tv3_q50, phần 0 (6 scenario Atlanta)
+
+Đơn vị: total reward. `pid_water` và `tv3_worst` lấy từ `results_logs/kaggle_8640_phan0_atlanta.csv`; `tv3_q50` lấy từ `results_logs/kaggle_8640_q50_phan0_atlanta.csv`. Chênh % tính theo `(tv3_q50 - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_q50` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q50` so với `pid_water` (%) | Policy tốt nhất |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `building_train_1 / atlanta_2` | -212.35 | **-156.44** | -190.81 | +10.14% | `tv3_worst` |
+| `building_train_2 / atlanta_3` | -172.55 | **-111.43** | -170.00 | +1.48% | `tv3_worst` |
+| `building_train_4 / atlanta_5` | **-255.79** | -324.13 | -258.88 | -1.21% | `pid_water` |
+| `building_train_5 / atlanta_6` | -262.24 | -443.61 | **-221.31** | +15.61% | `tv3_q50` |
+| `building_train_7 / atlanta_8` | -408.00 | -302.59 | **-260.44** | +36.17% | `tv3_q50` |
+| `building_train_8 / atlanta_1` | -258.39 | -354.91 | **-229.64** | +11.13% | `tv3_q50` |
+| **Tổng 6 scenario** | -1569.32 | -1693.11 | **-1331.08** | +15.18% | `tv3_q50` |
+
+- Số scenario `tv3_q50` thắng `pid_water`: `5 / 6`.
+- Tổng thời gian chạy `tv3_q50` phần 0 (Atlanta): `86.19` phút (`1.44` giờ).
