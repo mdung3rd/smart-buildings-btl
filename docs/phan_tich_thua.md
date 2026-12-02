@@ -208,3 +208,75 @@ Cả 12 thư mục (`pid_water` và `tv3_worst` cho 6 scenario) đều tồn t�
 - `building_train_7 / phoenix_3`: `3.62` phút
 - `building_train_4 / fairbanks_4`: `7.47` phút
 - `building_train_1 / denver_7`: `5.55` phút
+
+## tv3_q50 trên 30 scenario (2016 bước)
+
+- **Nguồn dữ liệu:**
+  - `pid_water` và `tv3_worst`: lấy từ bảng 30 scenario (2016 bước) trong `docs/thi_nghiem_tv3.md`. Kiểm chéo 6 scenario (`building_train_1/atlanta_2`, `building_train_2/denver_8`, `building_train_4/fairbanks_4`, `building_train_5/phoenix_1`, `building_train_7/singapore_6`, `building_train_8/atlanta_1`) với `starter-kit/smart_buildings/results/<tòa>/<thời tiết>/pid_water/summary.json`: tất cả đều có `total_steps = 2016` và `total_reward` khớp hoàn toàn (lệch `0.00`).
+  - `tv3_q50`: 6 scenario đánh dấu `(*)` lấy từ mục trước trong `docs/phan_tich_thua.md`; 24 scenario còn lại chạy trực tiếp ở `2016` bước (và đã đối chiếu khớp `tv3_q50/summary.json`).
+- **Tổng thời gian chạy 24 scenario mới:** `54.00` phút (`3,240.08` giây).
+- **Tổng kết toàn bộ 30 scenario:**
+  - `pid_water`: `-3640.96`
+  - `tv3_worst`: `-3745.20`
+  - `tv3_q50`: **-3085.64** (`+15.25%` so với `pid_water`, `+17.61%` so với `tv3_worst`)
+- **Số scenario `tv3_q50` thắng `pid_water`:**
+  - Cả 30 scenario: `26 / 30`
+  - 24 scenario mới: `21 / 24`
+  - 6 scenario `(*)`: `5 / 6`
+
+### Bảng đủ 30 scenario (2016 bước)
+
+| Scenario | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q50` so với `pid_water` (%) | `tv3_q50` so với `tv3_worst` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `building_train_1 / atlanta_2` | -39.30 | **-33.40** | -35.07 | +10.76% | -5.00% |
+| `building_train_2 / atlanta_3` | -40.18 | **-24.39** | -37.21 | +7.39% | -52.56% |
+| `building_train_4 / atlanta_5` | **-56.28** | -69.62 | -58.60 | -4.12% | +15.83% |
+| `building_train_5 / atlanta_6` (*) | -96.48 | -159.55 | **-80.68** | +16.38% | +49.43% |
+| `building_train_7 / atlanta_8` | -102.09 | -59.39 | **-54.36** | +46.75% | +8.47% |
+| `building_train_8 / atlanta_1` | -46.22 | -55.33 | **-43.27** | +6.38% | +21.80% |
+| `building_train_1 / denver_7` (*) | -54.94 | **-13.10** | -35.47 | +35.44% | -170.76% |
+| `building_train_2 / denver_8` | -95.93 | -74.59 | **-57.66** | +39.89% | +22.70% |
+| `building_train_4 / denver_2` | -98.48 | **-40.71** | -55.41 | +43.73% | -36.11% |
+| `building_train_5 / denver_3` | -86.98 | -98.81 | **-49.46** | +43.14% | +49.94% |
+| `building_train_7 / denver_5` | -32.79 | -43.26 | **-30.05** | +8.36% | +30.54% |
+| `building_train_8 / denver_6` (*) | **-45.09** | -89.46 | -45.24 | -0.33% | +49.43% |
+| `building_train_1 / fairbanks_1` | -763.39 | -759.56 | **-758.92** | +0.59% | +0.08% |
+| `building_train_2 / fairbanks_2` | -274.30 | -292.88 | **-259.64** | +5.34% | +11.35% |
+| `building_train_4 / fairbanks_4` (*) | -64.12 | **-18.97** | -40.64 | +36.62% | -114.23% |
+| `building_train_5 / fairbanks_5` | -27.84 | **-15.90** | -28.63 | -2.84% | -80.06% |
+| `building_train_7 / fairbanks_7` | -114.74 | -60.19 | **-56.27** | +50.96% | +6.51% |
+| `building_train_8 / fairbanks_8` (*) | -161.71 | -255.47 | **-159.06** | +1.64% | +37.74% |
+| `building_train_1 / phoenix_5` | -243.25 | **-228.39** | -237.44 | +2.39% | -3.96% |
+| `building_train_2 / phoenix_6` | -186.65 | -194.44 | **-155.02** | +16.95% | +20.27% |
+| `building_train_4 / phoenix_8` | -32.96 | **-26.57** | -28.31 | +14.11% | -6.55% |
+| `building_train_5 / phoenix_1` | -64.81 | -62.03 | **-47.99** | +25.95% | +22.63% |
+| `building_train_7 / phoenix_3` (*) | -52.04 | -83.72 | **-49.44** | +5.00% | +40.95% |
+| `building_train_8 / phoenix_4` | -285.84 | -289.15 | **-247.27** | +13.49% | +14.48% |
+| `building_train_1 / singapore_8` | -73.34 | -85.80 | **-61.93** | +15.56% | +27.82% |
+| `building_train_2 / singapore_1` | -46.72 | **-46.34** | -49.46 | -5.86% | -6.73% |
+| `building_train_4 / singapore_3` | -77.92 | -92.37 | **-63.91** | +17.98% | +30.81% |
+| `building_train_5 / singapore_4` | -158.99 | -225.73 | **-123.63** | +22.24% | +45.23% |
+| `building_train_7 / singapore_6` | -61.50 | -94.73 | **-49.40** | +19.67% | +47.85% |
+| `building_train_8 / singapore_7` | -156.08 | -151.35 | **-86.20** | +44.77% | +43.05% |
+| **Tổng 30 scenario** | -3640.96 | -3745.20 | **-3085.64** | +15.25% | +17.61% |
+
+### Tổng theo trạm thời tiết (5 trạm)
+
+| Trạm thời tiết | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q50` so với `pid_water` (%) | `tv3_q50` so với `tv3_worst` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `atlanta` | -380.55 | -401.68 | **-309.19** | +18.75% | +23.03% |
+| `denver` | -414.21 | -359.93 | **-273.29** | +34.02% | +24.07% |
+| `fairbanks` | -1406.10 | -1402.97 | **-1303.16** | +7.32% | +7.11% |
+| `phoenix` | -865.55 | -884.30 | **-765.47** | +11.56% | +13.44% |
+| `singapore` | -574.55 | -696.32 | **-434.53** | +24.37% | +37.60% |
+
+### Tổng theo tòa nhà (6 tòa nhà)
+
+| Tòa nhà | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q50` so với `pid_water` (%) | `tv3_q50` so với `tv3_worst` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `building_train_1` | -1174.22 | **-1120.25** | -1128.83 | +3.87% | -0.77% |
+| `building_train_2` | -643.78 | -632.64 | **-558.99** | +13.17% | +11.64% |
+| `building_train_4` | -329.76 | -248.24 | **-246.87** | +25.14% | +0.55% |
+| `building_train_5` | -435.10 | -562.02 | **-330.39** | +24.07% | +41.21% |
+| `building_train_7` | -363.16 | -341.29 | **-239.52** | +34.05% | +29.82% |
+| `building_train_8` | -694.94 | -840.76 | **-581.04** | +16.39% | +30.89% |
