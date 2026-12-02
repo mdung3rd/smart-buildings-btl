@@ -43,3 +43,26 @@
 | `building_0707` | 4 | 5 AHU / 42 vùng | -81.77 | **-44.55** | +45.52% | 10.66 |
 | **Tổng nhóm 4 tầng (3 tòa)** | **4** | — | -236.28 | **-133.28** | **+43.59%** | **43.37** |
 | **Tổng cả 8 tòa** | — | — | -718.54 | **-312.91** | **+56.45%** | **84.17** |
+
+## pid_water vs tv3_worst trên 8 tòa sinh thêm (singapore_8, 2016 bước)
+
+Đơn vị: total reward. Chênh % tính theo `(tv3_worst - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_worst` gần 0 hơn, tức tốt hơn).
+
+| Tòa nhà | `num_floors` | Số AHU / Số vùng | `pid_water` | `tv3_worst` | `tv3_worst` so với `pid_water` (%) | Thời gian (phút) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `building_0701` | 2 | 11 AHU / 106 vùng | -61.20 | **-60.04** | +1.90% | 12.88 |
+| `building_0702` | 2 | 5 AHU / 22 vùng | -85.88 | **-75.76** | +11.78% | 5.47 |
+| `building_0703` | 2 | 4 AHU / 38 vùng | **-83.21** | -88.71 | -6.61% | 5.08 |
+| `building_0700` | 3 | 5 AHU / 49 vùng | -109.25 | **-97.21** | +11.02% | 10.32 |
+| `building_0705` | 3 | 7 AHU / 60 vùng | -71.12 | **-62.48** | +12.15% | 7.65 |
+| `building_0704` | 4 | 10 AHU / 99 vùng | -91.44 | **-78.38** | +14.28% | 17.79 |
+| `building_0706` | 4 | 7 AHU / 64 vùng | -113.82 | **-100.82** | +11.42% | 15.07 |
+| `building_0707` | 4 | 5 AHU / 42 vùng | -121.44 | **-110.33** | +9.15% | 10.75 |
+| **Tổng cả 8 tòa** | — | — | -737.36 | **-673.73** | **+8.63%** | **85.01** |
+
+### So sánh tổng 8 tòa sinh thêm theo khí hậu (2016 bước)
+
+| Khí hậu | `pid_water` | `tv3_worst` | `tv3_worst` so với `pid_water` (%) | Số tòa `tv3_worst` thắng | Thời gian (phút) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `denver_7` | -718.54 | **-312.91** | +56.45% | 8 / 8 | 84.17 |
+| `singapore_8` | -737.36 | **-673.73** | +8.63% | 7 / 8 | 85.01 |
