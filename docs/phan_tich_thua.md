@@ -1,0 +1,210 @@
+# Phân tích chi tiết 6 scenario (2016 bước): `pid_water` vs `tv3_worst`
+
+Tài liệu chỉ tổng hợp số liệu đọc trực tiếp từ kết quả đánh giá tại `starter-kit/smart_buildings/results/` (không chạy mô phỏng, không suy đoán nguyên nhân).
+
+---
+
+## 1. Cấu trúc thư mục kết quả (`building_train_5/atlanta_6/pid_water/`)
+
+### Danh sách toàn bộ file
+
+| Tên file | Dung lượng | Thời gian sửa đổi |
+| --- | ---: | --- |
+| `ahu.png` | 174,621 B (0.1665 MB) | 2026-11-29 19:05:36 |
+| `ahu_log.csv` | 567,745 B (0.5414 MB) | 2026-11-29 19:05:36 |
+| `overview.png` | 466,653 B (0.4450 MB) | 2026-11-29 19:05:35 |
+| `reward_components.csv` | 232,569 B (0.2218 MB) | 2026-11-29 19:05:36 |
+| `rewards.png` | 178,463 B (0.1702 MB) | 2026-11-29 19:05:35 |
+| `summary.json` | 620 B (0.0006 MB) | 2026-11-29 19:05:36 |
+| `timeseries.csv` | 3,005,430 B (2.8662 MB) | 2026-11-29 19:05:36 |
+
+### Cấu trúc các file dữ liệu
+
+- **`summary.json`** (JSON object, 17 khóa): ghi rõ `"total_steps": 2016`. Toàn bộ nội dung (19 dòng):
+  ```json
+  {
+    "policy": "pid_water",
+    "total_reward": -96.48472499688796,
+    "total_steps": 2016,
+    "avg_reward": -0.04785948660559919,
+    "avg_occupancy": 31.268353174603174,
+    "avg_zone_temp": 297.031229165195,
+    "productivity_weight": 0.6,
+    "energy_weight": 0.2,
+    "carbon_weight": 0.2,
+    "total_normalized_productivity_regret": -102.16836215464173,
+    "total_normalized_energy_cost": 128.04011880140752,
+    "total_normalized_carbon_emission": 47.87841960102378,
+    "seconds_per_step": 0.07150817307687941,
+    "n_discrete_action": 9,
+    "n_continuous_action": 184,
+    "num_zone_temp_features": 79,
+    "num_ahus": 8
+  }
+  ```
+- **`reward_components.csv`** (CSV, `2016` hàng, `10` cột):
+  - `timestamp` (`object`), `agent_reward` (`float64`), `productivity_reward` (`float64`), `electricity_energy_cost` (`float64`), `natural_gas_energy_cost` (`float64`), `carbon_emitted` (`float64`), `normalized_productivity_regret` (`float64`), `normalized_energy_cost` (`float64`), `normalized_carbon_emission` (`float64`), `total_occupancy` (`float64`).
+- **`ahu_log.csv`** (CSV, `2016` hàng, `27` cột cho tòa 8 AHU):
+  - `timestamp` (`object`), `outside_air` (`float64`), `recirculation_temp` (`float64`), `ahu_supply_temps_0..7` (`float64`), `ahu_run_cmds_0..7` (`int64`), `ahu_flow_rates_0..7` (`float64`).
+- **`timeseries.csv`** (CSV, `2016` hàng, `82` cột cho tòa 79 vùng):
+  - `timestamp` (`object`), `reward` (`float64`), `occupancy` (`float64`), `zone_0_temp..zone_78_temp` (`float64`).
+
+---
+
+## 2. Xác nhận 6 scenario (12 thư mục) và nguồn/công thức
+
+Cả 12 thư mục (`pid_water` và `tv3_worst` cho 6 scenario) đều tồn tại và `summary.json` đều ghi `total_steps = 2016`:
+1. `building_train_5 / atlanta_6` (nhóm thua): `pid_water = -96.48`, `tv3_worst = -159.55`
+2. `building_train_8 / fairbanks_8` (nhóm thua): `pid_water = -161.71`, `tv3_worst = -255.47`
+3. `building_train_8 / denver_6` (nhóm thua): `pid_water = -45.09`, `tv3_worst = -89.46`
+4. `building_train_7 / phoenix_3` (nhóm thua): `pid_water = -52.04`, `tv3_worst = -83.72`
+5. `building_train_4 / fairbanks_4` (nhóm thắng): `pid_water = -64.12`, `tv3_worst = -18.97`
+6. `building_train_1 / denver_7` (nhóm thắng): `pid_water = -54.94`, `tv3_worst = -13.10`
+
+### File đã đọc, công thức và chỉ số không tính được
+
+- **File đã đọc:** `summary.json`, `reward_components.csv`, `timeseries.csv`, `ahu_log.csv` trong cả 12 thư mục thuộc `starter-kit/smart_buildings/results/<tòa nhà>/<thời tiết>/<policy>/`, cùng `starter-kit/smart_buildings/smart_control/simulator/setpoint_schedule.py` và `config.gin`.
+- **Công thức đã dùng:**
+  - Thành phần reward có trọng số:
+    - `Tiện nghi = 0.6 × total_normalized_productivity_regret`
+    - `Năng lượng = -0.2 × total_normalized_energy_cost`
+    - `Carbon = -0.2 × total_normalized_carbon_emission`
+    - `Tổng reward = Tiện nghi + Năng lượng + Carbon` (khớp `total_reward` trong `summary.json`).
+  - Dải nhiệt độ theo `SetpointSchedule`: `[294.0, 297.0] K` khi Thứ 2–Thứ 6 và `hour ∈ [6, 19)` (timestamp naive/UTC trong CSV); `[289.0, 298.0] K` ở các bước còn lại. Độ lệch ngoài dải tại bước `t`, vùng `z`: `dev(t, z) = max(0, lo_t - T_{t,z}, T_{t,z} - hi_t)`. Tổng số bước-vùng ngoài dải tính trên toàn bộ `2016 × N_vùng` và riêng trên các bước có người (`total_occupancy > 0`).
+  - Tỷ lệ AHU chạy (%): trung bình `ahu_run_cmds_i × 100%` trên 2016 bước; trung bình toàn tòa là trung bình cộng các AHU.
+  - Chia 7 ngày: ngày `k` (`k = 1..7`) gồm 288 bước `[288*(k-1), 288*k)`, reward ngày là tổng cột `reward` trong `timeseries.csv`.
+- **Các chỉ số KHÔNG tính được vì thiếu dữ liệu trong log:**
+  - `Nhiệt độ nước nóng trung bình` (`supply_water_temperature` không có trong `ahu_log.csv` hay `timeseries.csv`; `ahu_supply_temps_*` là nhiệt độ khí cấp của AHU).
+  - `Áp suất quạt trung bình` (`fan_static_pressure` không được ghi vào CSV).
+  - `Độ mở van sưởi trung bình` (`reheat_valve` không được ghi vào CSV).
+
+---
+
+## 3. Phân tích chi tiết từng scenario
+
+### 3a. Tổng reward và 3 thành phần có trọng số
+
+| Scenario | Nhóm | Policy | Tổng reward | Tiện nghi (`0.6×`) | Năng lượng (`0.2×`) | Carbon (`0.2×`) | Thành phần chiếm phần lớn chênh lệch |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| `building_train_5 / atlanta_6` | Thua | `pid_water` | -96.48 | -61.30 (63.5%) | -25.61 (26.5%) | -9.58 (9.9%) | Tiện nghi `53.1%` (`-33.51`), Năng lượng `31.2%` (`-19.67`) |
+| `building_train_5 / atlanta_6` | Thua | `tv3_worst` | -159.55 | -94.81 (59.4%) | -45.28 (28.4%) | -19.46 (12.2%) | — |
+| `building_train_8 / fairbanks_8` | Thua | `pid_water` | -161.71 | -69.54 (43.0%) | -33.78 (20.9%) | -58.39 (36.1%) | Carbon `60.0%` (`-56.24`), Năng lượng `51.0%` (`-47.83`); Tiện nghi tăng `+10.30` |
+| `building_train_8 / fairbanks_8` | Thua | `tv3_worst` | -255.47 | -59.24 (23.2%) | -81.61 (31.9%) | -114.62 (44.9%) | — |
+| `building_train_8 / denver_6` | Thua | `pid_water` | -45.09 | -32.10 (71.2%) | -10.53 (23.3%) | -2.46 (5.4%) | Tiện nghi `42.0%` (`-18.63`), Năng lượng `37.3%` (`-16.55`) |
+| `building_train_8 / denver_6` | Thua | `tv3_worst` | -89.46 | -50.73 (56.7%) | -27.07 (30.3%) | -11.66 (13.0%) | — |
+| `building_train_7 / phoenix_3` | Thua | `pid_water` | -52.04 | -35.23 (67.7%) | -13.32 (25.6%) | -3.49 (6.7%) | Tiện nghi `46.2%` (`-14.64`), Năng lượng `36.3%` (`-11.51`) |
+| `building_train_7 / phoenix_3` | Thua | `tv3_worst` | -83.72 | -49.87 (59.6%) | -24.83 (29.7%) | -9.02 (10.8%) | — |
+| `building_train_4 / fairbanks_4` | Thắng | `pid_water` | -64.12 | -61.57 (96.0%) | -1.60 (2.5%) | -0.95 (1.5%) | Tiện nghi `111.6%` (`+50.41`) |
+| `building_train_4 / fairbanks_4` | Thắng | `tv3_worst` | -18.97 | -11.16 (58.9%) | -4.88 (25.7%) | -2.92 (15.4%) | — |
+| `building_train_1 / denver_7` | Thắng | `pid_water` | -54.94 | -53.81 (97.9%) | -0.88 (1.6%) | -0.25 (0.5%) | Tiện nghi `111.4%` (`+46.60`) |
+| `building_train_1 / denver_7` | Thắng | `tv3_worst` | -13.10 | -7.21 (55.0%) | -3.73 (28.4%) | -2.17 (16.6%) | — |
+
+### 3b. Nhiệt độ từng vùng so với dải tiện nghi
+
+| Scenario | Policy | Số vùng ngoài dải | Bước-vùng ngoài dải (toàn tập / có người) | Số bước ≥1 vùng ngoài dải | Độ lệch max (K) | Top 5 vùng tổng độ lệch lớn nhất (`tên: Σ độ lệch K / số bước ngoài dải / max K`) |
+| --- | --- | ---: | --- | ---: | ---: | --- |
+| `building_train_5 / atlanta_6` | `pid_water` | 79 / 79 | 57,082 / 38,395 | 1600 / 2016 | 8.34 | `zone_66` (859.4 / 715 / 8.34), `zone_27` (826.5 / 1105 / 4.62), `zone_53` (824.7 / 807 / 7.13), `zone_32` (812.3 / 858 / 6.03), `zone_76` (806.8 / 742 / 8.10) |
+| `building_train_5 / atlanta_6` | `tv3_worst` | 79 / 79 | 38,880 / 36,036 | 1212 / 2016 | 7.01 | `zone_66` (1843.1 / 639 / 7.01), `zone_76` (1745.8 / 623 / 6.71), `zone_17` (1686.3 / 603 / 6.32), `zone_15` (1632.3 / 661 / 6.29), `zone_5` (1556.0 / 613 / 6.35) |
+| `building_train_8 / fairbanks_8` | `pid_water` | 30 / 30 | 28,067 / 15,006 | 1877 / 2016 | 10.71 | `zone_25` (4376.9 / 1514 / 10.71), `zone_0` (4099.3 / 1525 / 9.34), `zone_7` (2973.3 / 1439 / 8.37), `zone_4` (2690.6 / 1430 / 7.88), `zone_19` (2531.7 / 1485 / 7.67) |
+| `building_train_8 / fairbanks_8` | `tv3_worst` | 30 / 30 | 24,073 / 12,752 | 1801 / 2016 | 8.36 | `zone_20` (2300.4 / 957 / 8.36), `zone_7` (1831.0 / 974 / 7.51), `zone_4` (1721.0 / 968 / 7.84), `zone_25` (1657.0 / 979 / 7.65), `zone_17` (1616.1 / 944 / 6.91) |
+| `building_train_8 / denver_6` | `pid_water` | 30 / 30 | 20,648 / 13,884 | 1524 / 2016 | 2.00 | `zone_16` (599.4 / 1041 / 2.00), `zone_2` (538.3 / 1072 / 1.84), `zone_3` (505.1 / 956 / 1.64), `zone_6` (477.5 / 968 / 1.41), `zone_10` (420.1 / 921 / 1.27) |
+| `building_train_8 / denver_6` | `tv3_worst` | 30 / 30 | 11,997 / 10,670 | 1155 / 2016 | 8.45 | `zone_20` (1739.5 / 575 / 8.45), `zone_7` (714.9 / 290 / 7.51), `zone_25` (692.2 / 407 / 6.95), `zone_4` (585.8 / 309 / 7.05), `zone_26` (568.5 / 323 / 6.96) |
+| `building_train_7 / phoenix_3` | `pid_water` | 36 / 36 | 25,961 / 16,527 | 1626 / 2016 | 6.81 | `zone_28` (1104.0 / 1013 / 4.44), `zone_25` (880.7 / 1163 / 2.59), `zone_14` (794.3 / 1073 / 3.01), `zone_31` (662.4 / 961 / 5.30), `zone_19` (652.3 / 920 / 2.79) |
+| `building_train_7 / phoenix_3` | `tv3_worst` | 36 / 36 | 16,164 / 14,585 | 1117 / 2016 | 6.82 | `zone_0` (1084.7 / 585 / 6.82), `zone_10` (975.8 / 520 / 5.60), `zone_33` (883.6 / 693 / 5.24), `zone_19` (827.2 / 570 / 4.59), `zone_9` (787.9 / 601 / 4.33) |
+| `building_train_4 / fairbanks_4` | `pid_water` | 54 / 54 | 32,302 / 24,621 | 1821 / 2016 | 8.43 | `zone_37` (2382.7 / 1524 / 3.91), `zone_17` (2205.1 / 1522 / 3.82), `zone_38` (1872.4 / 1493 / 3.54), `zone_15` (1785.7 / 912 / 8.43), `zone_23` (1599.6 / 1609 / 3.07) |
+| `building_train_4 / fairbanks_4` | `tv3_worst` | 54 / 54 | 12,573 / 12,290 | 948 / 2016 | 6.43 | `zone_15` (330.5 / 484 / 5.76), `zone_29` (274.6 / 327 / 6.43), `zone_3` (246.2 / 554 / 0.94), `zone_53` (228.1 / 500 / 0.93), `zone_37` (215.5 / 532 / 0.88) |
+| `building_train_1 / denver_7` | `pid_water` | 39 / 39 | 19,748 / 15,959 | 1587 / 2016 | 4.05 | `zone_38` (2417.7 / 1531 / 4.05), `zone_14` (1949.6 / 1338 / 3.66), `zone_29` (1836.3 / 1475 / 3.49), `zone_13` (1548.4 / 1226 / 3.34), `zone_37` (1043.2 / 993 / 2.45) |
+| `building_train_1 / denver_7` | `tv3_worst` | 38 / 39 | 7,227 / 7,203 | 779 / 2016 | 3.81 | `zone_38` (229.0 / 582 / 0.89), `zone_29` (228.8 / 597 / 0.91), `zone_14` (196.3 / 556 / 0.88), `zone_37` (134.0 / 478 / 0.79), `zone_0` (132.6 / 299 / 3.73) |
+
+### 3c. Hành vi thiết bị (từ `ahu_log.csv`)
+
+| Scenario | Policy | Tỷ lệ AHU chạy TB (%) | Tỷ lệ chạy từng AHU (%) | Nhiệt độ khí cấp AHU TB (K) | Lưu lượng khí AHU TB |
+| --- | --- | ---: | --- | ---: | ---: |
+| `building_train_5 / atlanta_6` | `pid_water` | 32.32% | `[33.4, 33.2, 31.9, 32.6, 30.4, 31.0, 33.4, 32.7]` | 296.18 | 1.56 |
+| `building_train_5 / atlanta_6` | `tv3_worst` | 44.80% | `[45.0, 44.3, 44.4, 49.0, 37.4, 41.0, 44.2, 53.2]` | 295.20 | 2.56 |
+| `building_train_8 / fairbanks_8` | `pid_water` | 35.71% | `[23.5, 42.2, 41.5]` | 283.84 | 2.15 |
+| `building_train_8 / fairbanks_8` | `tv3_worst` | 87.90% | `[87.3, 88.3, 88.0]` | 283.83 | 4.65 |
+| `building_train_8 / denver_6` | `pid_water` | 29.22% | `[28.5, 31.0, 28.2]` | 295.52 | 0.80 |
+| `building_train_8 / denver_6` | `tv3_worst` | 42.15% | `[37.0, 42.3, 47.1]` | 294.39 | 1.57 |
+| `building_train_7 / phoenix_3` | `pid_water` | 26.05% | `[29.8, 23.2, 27.5, 23.7]` | 296.03 | 0.90 |
+| `building_train_7 / phoenix_3` | `tv3_worst` | 40.17% | `[42.4, 33.2, 41.4, 43.7]` | 294.90 | 1.44 |
+| `building_train_4 / fairbanks_4` | `pid_water` | 10.90% | `[7.8, 13.2, 7.5, 15.8, 8.0, 13.0]` | 292.23 | 0.34 |
+| `building_train_4 / fairbanks_4` | `tv3_worst` | 37.47% | `[36.5, 35.0, 44.0, 34.0, 38.6, 36.6]` | 291.42 | 0.55 |
+| `building_train_1 / denver_7` | `pid_water` | 6.23% | `[7.9, 2.8, 3.8, 10.4]` | 292.71 | 0.16 |
+| `building_train_1 / denver_7` | `tv3_worst` | 35.07% | `[35.3, 34.7, 35.8, 34.5]` | 291.77 | 0.46 |
+
+### 3d. Reward từng ngày (7 ngày × 288 bước)
+
+| Scenario | Policy | Ngày 1 | Ngày 2 | Ngày 3 | Ngày 4 | Ngày 5 | Ngày 6 | Ngày 7 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `building_train_5 / atlanta_6` | `pid_water` | 0.00 | -7.07 | -8.57 | -10.25 | -40.54 | -29.57 | -0.48 |
+| `building_train_5 / atlanta_6` | `tv3_worst` | 0.00 | -7.77 | -27.46 | -33.69 | -47.30 | -42.74 | -0.59 |
+| `building_train_8 / fairbanks_8` | `pid_water` | -2.00 | -19.60 | -25.20 | -24.57 | -28.76 | -41.31 | -20.26 |
+| `building_train_8 / fairbanks_8` | `tv3_worst` | -7.47 | -27.84 | -37.31 | -39.04 | -46.83 | -53.77 | -43.21 |
+| `building_train_8 / denver_6` | `pid_water` | 0.00 | -8.21 | -10.04 | -7.70 | -9.14 | -8.96 | -1.04 |
+| `building_train_8 / denver_6` | `tv3_worst` | 0.00 | -16.01 | -32.92 | -5.30 | -24.65 | -8.52 | -2.06 |
+| `building_train_7 / phoenix_3` | `pid_water` | -0.62 | -14.55 | -8.46 | -8.91 | -10.71 | -8.80 | 0.00 |
+| `building_train_7 / phoenix_3` | `tv3_worst` | -1.54 | -22.61 | -11.94 | -13.21 | -18.95 | -15.47 | 0.00 |
+| `building_train_4 / fairbanks_4` | `pid_water` | -0.22 | -6.67 | -12.76 | -14.66 | -13.68 | -16.12 | -0.01 |
+| `building_train_4 / fairbanks_4` | `tv3_worst` | -0.33 | -4.45 | -2.88 | -4.04 | -3.43 | -3.78 | -0.05 |
+| `building_train_1 / denver_7` | `pid_water` | 0.00 | -3.00 | -8.89 | -11.04 | -15.56 | -16.45 | 0.00 |
+| `building_train_1 / denver_7` | `tv3_worst` | 0.00 | -0.97 | -2.45 | -2.51 | -2.74 | -4.43 | 0.00 |
+
+---
+
+## 4. Bảng tổng hợp chênh lệch (`tv3_worst − pid_water`)
+
+### Nhóm thua (`tv3_worst` thấp hơn `pid_water`)
+
+| Scenario | Δ Tổng reward | Δ Tiện nghi | Δ Năng lượng | Δ Carbon | Δ Bước-vùng ngoài dải (toàn tập / có người) | Δ Nhiệt độ nước nóng TB | Δ Tỷ lệ AHU chạy | Ngày chênh lệch lớn nhất |
+| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |
+| `building_train_5 / atlanta_6` | -63.07 | -33.51 | -19.67 | -9.89 | -18,202 / -2,359 | Không có trong log | +12.49 điểm % | Ngày 4 (-23.44) |
+| `building_train_8 / fairbanks_8` | -93.77 | +10.30 | -47.83 | -56.24 | -3,994 / -2,254 | Không có trong log | +52.18 điểm % | Ngày 7 (-22.95) |
+| `building_train_8 / denver_6` | -44.38 | -18.63 | -16.55 | -9.21 | -8,651 / -3,214 | Không có trong log | +12.93 điểm % | Ngày 3 (-22.88) |
+| `building_train_7 / phoenix_3` | -31.68 | -14.64 | -11.51 | -5.53 | -9,797 / -1,942 | Không có trong log | +14.11 điểm % | Ngày 5 (-8.24) |
+
+### Nhóm thắng (`tv3_worst` cao hơn `pid_water`)
+
+| Scenario | Δ Tổng reward | Δ Tiện nghi | Δ Năng lượng | Δ Carbon | Δ Bước-vùng ngoài dải (toàn tập / có người) | Δ Nhiệt độ nước nóng TB | Δ Tỷ lệ AHU chạy | Ngày chênh lệch lớn nhất |
+| --- | ---: | ---: | ---: | ---: | --- | --- | ---: | --- |
+| `building_train_4 / fairbanks_4` | +45.16 | +50.41 | -3.28 | -1.97 | -19,729 / -12,331 | Không có trong log | +26.56 điểm % | Ngày 6 (+12.34) |
+| `building_train_1 / denver_7` | +41.83 | +46.60 | -2.85 | -1.92 | -12,521 / -8,756 | Không có trong log | +28.84 điểm % | Ngày 5 (+12.81) |
+
+## Thử quy tắc phân vị (tv3_q50/75/90), 6 scenario, 2016 bước
+
+- **Bước 0 (kiểm tra code):** `tv3_q100` trên `building_train_1 / denver_7` đạt reward `-13.10` (khớp đúng `-13.10` của `tv3_worst`; thời gian `1.94` phút).
+
+### Bảng 1: Total reward (trong ngoặc là chênh % so với `tv3_worst`, dương là gần 0 hơn)
+
+| Scenario | Nhóm | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q75` | `tv3_q90` | Policy tốt nhất |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `building_train_5 / atlanta_6` | Thua | -96.48 | -159.55 | **-80.68** (+49.43%) | -126.63 (+20.63%) | -145.94 (+8.53%) | `tv3_q50` |
+| `building_train_8 / fairbanks_8` | Thua | -161.71 | -255.47 | **-159.06** (+37.74%) | -220.99 (+13.50%) | -243.32 (+4.76%) | `tv3_q50` |
+| `building_train_8 / denver_6` | Thua | -45.09 | -89.46 | -45.24 (+49.43%) | **-38.16** (+57.34%) | -59.49 (+33.50%) | `tv3_q75` |
+| `building_train_7 / phoenix_3` | Thua | -52.04 | -83.72 | **-49.44** (+40.95%) | -78.83 (+5.84%) | -87.14 (-4.09%) | `tv3_q50` |
+| `building_train_4 / fairbanks_4` | Thắng | -64.12 | **-18.97** | -40.64 (-114.23%) | -22.10 (-16.50%) | -19.05 (-0.42%) | `tv3_worst` |
+| `building_train_1 / denver_7` | Thắng | -54.94 | **-13.10** | -35.47 (-170.76%) | -18.57 (-41.76%) | -14.18 (-8.24%) | `tv3_worst` |
+| **Tổng nhóm thua (4 scenario)** | — | -355.32 | -588.20 | **-334.42** (+43.15%) | -464.61 (+21.01%) | -535.89 (+8.89%) | `tv3_q50` |
+| **Tổng nhóm thắng (2 scenario)** | — | -119.06 | **-32.07** | -76.11 (-137.32%) | -40.67 (-26.82%) | -33.23 (-3.62%) | `tv3_worst` |
+| **Tổng cả 6 scenario** | — | -474.38 | -620.27 | **-410.53** (+33.81%) | -505.28 (+18.54%) | -569.12 (+8.25%) | `tv3_q50` |
+
+### Bảng 2: Tỷ lệ AHU chạy trung bình (%) từ `ahu_log.csv`
+
+| Scenario | Nhóm | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q75` | `tv3_q90` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `building_train_5 / atlanta_6` | Thua | 32.32% | 44.80% | 32.75% | 34.82% | 38.17% |
+| `building_train_8 / fairbanks_8` | Thua | 35.71% | 87.90% | 40.11% | 73.51% | 83.10% |
+| `building_train_8 / denver_6` | Thua | 29.22% | 42.15% | 30.41% | 33.18% | 36.13% |
+| `building_train_7 / phoenix_3` | Thua | 26.05% | 40.17% | 28.55% | 33.46% | 36.25% |
+| `building_train_4 / fairbanks_4` | Thắng | 10.90% | 37.47% | 22.07% | 28.81% | 31.39% |
+| `building_train_1 / denver_7` | Thắng | 6.23% | 35.07% | 14.73% | 27.16% | 31.50% |
+
+### Thời gian chạy từng lệnh
+
+- Bước 0 (`tv3_q100`, `building_train_1 / denver_7`): `1.94` phút
+- `building_train_5 / atlanta_6`: `7.93` phút
+- `building_train_8 / fairbanks_8`: `3.26` phút
+- `building_train_8 / denver_6`: `3.20` phút
+- `building_train_7 / phoenix_3`: `3.62` phút
+- `building_train_4 / fairbanks_4`: `7.47` phút
+- `building_train_1 / denver_7`: `5.55` phút

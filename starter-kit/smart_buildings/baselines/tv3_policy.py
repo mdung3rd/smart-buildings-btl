@@ -93,3 +93,56 @@ class TV3Reheat05(PIDWaterResetPolicy):
     @property
     def name(self) -> str:
         return "tv3_rh05"
+
+class TV3Quantile(PIDWaterResetPolicy):
+    """pid_water, nhưng AHU quyết định theo độ lệch ở phân vị q của các vùng
+    (xếp theo độ lớn), thay vì vùng lệch nhiều nhất."""
+    WORST_QUANTILE = 0.75
+
+    def _ahu_error(self, obs, ctrl, low, high):
+        errs = []
+        for vav_id, obs_idx, _ in ctrl["zones"]:
+            lo, hi = self._zone_band(obs, vav_id, low, high)
+            errs.append(self._deadband_error(
+                self._denormalize_zone_temp(obs[obs_idx]), lo, hi))
+        if not errs:
+            return 0.0
+        errs.sort(key=abs)
+        k = int(round(self.WORST_QUANTILE * (len(errs) - 1)))
+        return errs[k]
+
+    @property
+    def name(self) -> str:
+        return "tv3_q"
+
+
+class TV3Q50(TV3Quantile):
+    WORST_QUANTILE = 0.50
+
+    @property
+    def name(self) -> str:
+        return "tv3_q50"
+
+
+class TV3Q75(TV3Quantile):
+    WORST_QUANTILE = 0.75
+
+    @property
+    def name(self) -> str:
+        return "tv3_q75"
+
+
+class TV3Q90(TV3Quantile):
+    WORST_QUANTILE = 0.90
+
+    @property
+    def name(self) -> str:
+        return "tv3_q90"
+
+
+class TV3Q100(TV3Quantile):
+    WORST_QUANTILE = 1.00   
+
+    @property
+    def name(self) -> str:
+        return "tv3_q100"
