@@ -232,3 +232,6 @@ data/
 *.pth
 *.zip
 .ipynb_checkpoints/
+
+starter-kit/smart_buildings/training_scenarios/building_07*/
+starter-kit/smart_buildings/buildings/building_07*
