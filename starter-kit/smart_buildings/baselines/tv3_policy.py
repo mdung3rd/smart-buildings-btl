@@ -146,3 +146,18 @@ class TV3Q100(TV3Quantile):
     @property
     def name(self) -> str:
         return "tv3_q100"
+
+class TV3Q25(TV3Quantile):
+    WORST_QUANTILE = 0.25
+
+    @property
+    def name(self) -> str:
+        return "tv3_q25"
+
+
+class TV3Q35(TV3Quantile):
+    WORST_QUANTILE = 0.35
+
+    @property
+    def name(self) -> str:
+        return "tv3_q35"
