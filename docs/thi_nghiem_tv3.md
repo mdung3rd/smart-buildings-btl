@@ -285,3 +285,27 @@
 
 - Số scenario `tv3_q50` thắng `pid_water`: `5 / 6`.
 - Tổng thời gian chạy `tv3_q50` phần 0 (Atlanta): `86.19` phút (`1.44` giờ).
+
+## Kaggle, 8640 bước, tv3_q50, phần 2 (6 scenario Fairbanks)
+
+Đơn vị: total reward. `pid_water` và `tv3_worst` lấy từ `results_logs/kaggle_8640_phan2_fairbanks.csv`; `tv3_q50` lấy từ `results_logs/kaggle_8640_q50_phan2_fairbanks.csv`. Chênh % tính theo `(tv3_q50 - pid_water) / |pid_water| × 100%` (dương nghĩa là `tv3_q50` tốt hơn, tức gần 0 hơn).
+
+| Tòa nhà / thời tiết | `pid_water` | `tv3_worst` | `tv3_q50` | `tv3_q50` so với `pid_water` (%) | Policy tốt nhất |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `building_train_1 / fairbanks_1` | -2607.41 | **-2555.37** | -2659.19 | -1.99% | `tv3_worst` |
+| `building_train_2 / fairbanks_2` | -780.80 | -862.67 | **-649.10** | +16.87% | `tv3_q50` |
+| `building_train_4 / fairbanks_4` | -284.49 | **-79.35** | -160.00 | +43.76% | `tv3_worst` |
+| `building_train_5 / fairbanks_5` | -145.84 | **-62.88** | -145.08 | +0.52% | `tv3_worst` |
+| `building_train_7 / fairbanks_7` | -461.09 | -386.00 | **-294.19** | +36.20% | `tv3_q50` |
+| `building_train_8 / fairbanks_8` | -962.65 | -1354.36 | **-956.29** | +0.66% | `tv3_q50` |
+| **Tổng 6 scenario** | -5242.28 | -5300.63 | **-4863.85** | +7.22% | `tv3_q50` |
+
+- Số scenario `tv3_q50` thắng `pid_water`: `5 / 6`.
+- Tổng thời gian chạy `tv3_q50` phần 2 (Fairbanks): `92.11` phút (`1.54` giờ).
+
+### Cộng dồn tv3_q50 phần 0 và 2 (12 scenario, Atlanta và Fairbanks)
+
+- `pid_water`: `-6811.60`
+- `tv3_worst`: `-6993.74`
+- `tv3_q50`: **-6194.93** (`+9.05%` so với `pid_water`)
+- Số scenario `tv3_q50` thắng `pid_water`: `10 / 12`
