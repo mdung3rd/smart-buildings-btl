@@ -370,3 +370,152 @@ Tính từ trung bình các cột `ahu_run_cmds_*` trong `ahu_log.csv` ở 2016 
 - Bước 1 (`tv3_q25` và `tv3_q35`, 30 lệnh, `2016` bước):
   - Tổng `Measure-Command` cả 30 lệnh: `17,905.71` giây (`298.43` phút / `4.97` giờ), trong đó lệnh 1 (`building_train_1 / atlanta_2`) ghi nhận `9,582.17` giây (`159.70` phút) vì máy tính vào trạng thái nghỉ giữa phiên chạy.
   - Tổng `Measure-Command` 29 lệnh còn lại (cặp 2–30, không tính cặp 1 có thời gian máy nghỉ): `8,323.54` giây (`138.73` phút / `2.31` giờ).
+
+## Thành phần điểm phạt của tv3_q50 trên 30 scenario (2016 bước)
+
+- **File đã đọc:**
+  - Danh sách 30 cặp scenario gốc: `starter-kit/smart_buildings/training_set.yaml`
+  - Kết quả từng scenario (`30` cặp × `2` policy = `60` file): `starter-kit/smart_buildings/results/<tòa nhà>/<thời tiết>/tv3_q50/summary.json` và `starter-kit/smart_buildings/results/<tòa nhà>/<thời tiết>/pid_water/summary.json`
+- **Kiểm tra dữ liệu & độ khớp:**
+  - Toàn bộ `30 / 30` scenario ở cả `tv3_q50` và `pid_water` đều có `total_steps = 2016` (không có scenario nào bị thiếu hoặc khác `2016`).
+  - Sai lệch lớn nhất của tổng 3 thành phần so với `total_reward`: `0.000001` (`tv3_q50`) và `0.000000` (`pid_water`), đều nhỏ hơn ngưỡng `0.01`.
+- **Công thức đã dùng:**
+  - `Tiện nghi = 0.6 × total_normalized_productivity_regret`
+  - `Năng lượng = -0.2 × total_normalized_energy_cost`
+  - `Carbon = -0.2 × total_normalized_carbon_emission`
+  - `Điểm tương đương leaderboard = trung bình(|total_reward / 2016|)` trên 30 scenario.
+
+### 1. Tổng từng thành phần trên 30 scenario & điểm tương đương leaderboard (`2016` bước)
+
+| Policy | Tổng `total_reward` | Tiện nghi (`0.6`) | Năng lượng (`-0.2`) | Carbon (`-0.2`) | Điểm tương đương leaderboard (`mean(\|total_reward / 2016\|)`) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `tv3_q50` | **-3085.64** | -1733.82 (`56.19%`) | -719.67 (`23.32%`) | -632.16 (`20.49%`) | **0.051019** (`0.0510`) |
+| `pid_water` | -3640.96 | -2226.08 (`61.14%`) | -770.49 (`21.16%`) | -644.39 (`17.70%`) | 0.060201 (`0.0602`) |
+
+### 2. Top 10 scenario có điểm phạt lớn nhất của `tv3_q50` (`2016` bước)
+
+- Tổng điểm phạt của 10 scenario này: **-2171.77 / -3085.64** (**70.38%** tổng điểm phạt của cả 30 scenario).
+- Cơ cấu thành phần trong tổng 10 scenario này: Tiện nghi `-1030.36` (`47.44%`), Năng lượng `-581.57` (`26.78%`), Carbon `-559.85` (`25.78%`).
+
+| Hạng | Scenario | `total_reward` | % của tổng 30 scenario | Tiện nghi (`0.6`) | Năng lượng (`-0.2`) | Carbon (`-0.2`) | Tỷ lệ Tiện nghi / Năng lượng / Carbon (%) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | `building_train_1 / fairbanks_1` | -758.92 | 24.60% | -232.55 | -204.19 | -322.17 | 30.64% / 26.91% / 42.45% |
+| 2 | `building_train_2 / fairbanks_2` | -259.64 | 8.41% | -130.34 | -52.90 | -76.40 | 50.20% / 20.37% / 29.43% |
+| 3 | `building_train_8 / phoenix_4` | -247.27 | 8.01% | -143.75 | -74.33 | -29.19 | 58.14% / 30.06% / 11.81% |
+| 4 | `building_train_1 / phoenix_5` | -237.44 | 7.69% | -137.98 | -74.00 | -25.46 | 58.11% / 31.17% / 10.72% |
+| 5 | `building_train_8 / fairbanks_8` | -159.06 | 5.15% | -65.96 | -33.97 | -59.13 | 41.47% / 21.36% / 37.18% |
+| 6 | `building_train_2 / phoenix_6` | -155.02 | 5.02% | -95.16 | -45.15 | -14.72 | 61.38% / 29.12% / 9.49% |
+| 7 | `building_train_5 / singapore_4` | -123.63 | 4.01% | -76.28 | -33.96 | -13.39 | 61.70% / 27.47% / 10.83% |
+| 8 | `building_train_8 / singapore_7` | -86.20 | 2.79% | -54.60 | -23.49 | -8.11 | 63.35% / 27.24% / 9.41% |
+| 9 | `building_train_5 / atlanta_6` | -80.68 | 2.61% | -52.61 | -21.07 | -7.01 | 65.20% / 26.11% / 8.69% |
+| 10 | `building_train_4 / singapore_3` | -63.91 | 2.07% | -41.12 | -18.52 | -4.27 | 64.34% / 28.98% / 6.68% |
+| **Tổng 10** | — | **-2171.77** | **70.38%** | **-1030.36** | **-581.57** | **-559.85** | **47.44% / 26.78% / 25.78%** |
+
+### 3. Top 10 scenario có điểm phạt lớn nhất của `pid_water` (`2016` bước)
+
+- Tổng điểm phạt của 10 scenario này: **-2447.03 / -3640.96** (**67.21%** tổng điểm phạt của cả 30 scenario).
+- Cơ cấu thành phần trong tổng 10 scenario này: Tiện nghi `-1279.63` (`52.29%`), Năng lượng `-591.47` (`24.17%`), Carbon `-575.94` (`23.54%`).
+
+| Hạng | Scenario | `total_reward` | % của tổng 30 scenario | Tiện nghi (`0.6`) | Năng lượng (`-0.2`) | Carbon (`-0.2`) | Tỷ lệ Tiện nghi / Năng lượng / Carbon (%) |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | `building_train_1 / fairbanks_1` | -763.39 | 20.97% | -231.34 | -206.79 | -325.26 | 30.30% / 27.09% / 42.61% |
+| 2 | `building_train_8 / phoenix_4` | -285.84 | 7.85% | -166.96 | -84.19 | -34.69 | 58.41% / 29.45% / 12.14% |
+| 3 | `building_train_2 / fairbanks_2` | -274.30 | 7.53% | -173.75 | -40.26 | -60.29 | 63.34% / 14.68% / 21.98% |
+| 4 | `building_train_1 / phoenix_5` | -243.25 | 6.68% | -138.79 | -77.45 | -27.01 | 57.06% / 31.84% / 11.10% |
+| 5 | `building_train_2 / phoenix_6` | -186.65 | 5.13% | -112.59 | -54.75 | -19.31 | 60.32% / 29.33% / 10.34% |
+| 6 | `building_train_8 / fairbanks_8` | -161.71 | 4.44% | -69.54 | -33.78 | -58.39 | 43.00% / 20.89% / 36.11% |
+| 7 | `building_train_5 / singapore_4` | -158.99 | 4.37% | -97.32 | -43.19 | -18.48 | 61.21% / 27.17% / 11.62% |
+| 8 | `building_train_8 / singapore_7` | -156.08 | 4.29% | -95.69 | -41.84 | -18.54 | 61.31% / 26.81% / 11.88% |
+| 9 | `building_train_7 / fairbanks_7` | -114.74 | 3.15% | -103.38 | -4.37 | -6.99 | 90.10% / 3.81% / 6.09% |
+| 10 | `building_train_7 / atlanta_8` | -102.09 | 2.80% | -90.27 | -4.83 | -6.99 | 88.42% / 4.73% / 6.84% |
+| **Tổng 10** | — | **-2447.03** | **67.21%** | **-1279.63** | **-591.47** | **-575.94** | **52.29% / 24.17% / 23.54%** |
+
+## tv1_rules trên 30 scenario (2016 bước)
+
+- **Nguồn dữ liệu:**
+  - `pid_water` và `tv3_q50` (cột `total_reward` ở `2016` bước): lấy từ bảng `"tv3_q50 trên 30 scenario (2016 bước)"` trong `docs/phan_tich_thua.md` (không chạy lại).
+  - `tv1_rules`: chạy tuần tự 30 lệnh cho 30 cặp gốc trong `starter-kit/smart_buildings/training_set.yaml` ở `2016` bước (`--policies tv1_rules`), đối chiếu `total_steps = 2016` cho cả `30 / 30` scenario ở cả `tv1_rules` và `tv3_q50`.
+- **Bước 0 (kiểm tra chạy được):** `tv1_rules` trên `building_train_1 / denver_7` (`288` bước) đạt reward `-0.05`, thời gian `38.98` giây (`0.65` phút).
+
+### 1. Tổng kết 30 scenario (`2016` bước)
+
+| Policy | Tổng 30 scenario | Chênh % so với `pid_water` | Số scenario thắng `pid_water` | Số scenario thắng `tv3_q50` |
+| --- | ---: | ---: | ---: | ---: |
+| `pid_water` | -3640.96 | 0.00% | — | — |
+| `tv3_q50` | -3085.64 | +15.25% | 26 / 30 | — |
+| `tv1_rules` | **-2630.10** | **+27.76%** | 19 / 30 | 14 / 30 |
+
+- Chênh % tổng `tv1_rules` so với `tv3_q50`: **+14.76%** (`(-2630.10 - (-3085.64)) / |-3085.64| × 100%`).
+- *(Ghi chú làm tròn: tổng giá trị gốc chưa làm tròn trong `summary.json` của `tv1_rules` là `-2630.12`, chênh so với `pid_water` là `+27.76%` và so với `tv3_q50` là `+14.76%`.)*
+
+### 2. Bảng đủ 30 scenario (`2016` bước)
+
+| Scenario | `pid_water` | `tv3_q50` | `tv1_rules` | `tv1_rules` so với `pid_water` (%) | `tv1_rules` so với `tv3_q50` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `building_train_1 / atlanta_2` | -39.30 | -35.07 | **-11.27** | +71.32% | +67.86% |
+| `building_train_2 / atlanta_3` | -40.18 | -37.21 | **-20.87** | +48.06% | +43.91% |
+| `building_train_4 / atlanta_5` | -56.28 | -58.60 | **-55.65** | +1.12% | +5.03% |
+| `building_train_5 / atlanta_6` | -96.48 | **-80.68** | -114.38 | -18.55% | -41.77% |
+| `building_train_7 / atlanta_8` | -102.09 | **-54.36** | -61.77 | +39.49% | -13.63% |
+| `building_train_8 / atlanta_1` | -46.22 | **-43.27** | -51.57 | -11.58% | -19.18% |
+| `building_train_1 / denver_7` | -54.94 | -35.47 | **-14.25** | +74.06% | +59.83% |
+| `building_train_2 / denver_8` | -95.93 | **-57.66** | -96.15 | -0.23% | -66.75% |
+| `building_train_4 / denver_2` | -98.48 | -55.41 | **-50.86** | +48.35% | +8.21% |
+| `building_train_5 / denver_3` | -86.98 | **-49.46** | -139.30 | -60.15% | -181.64% |
+| `building_train_7 / denver_5` | -32.79 | -30.05 | **-29.19** | +10.98% | +2.86% |
+| `building_train_8 / denver_6` | **-45.09** | -45.24 | -60.34 | -33.82% | -33.38% |
+| `building_train_1 / fairbanks_1` | -763.39 | -758.92 | **-240.96** | +68.44% | +68.25% |
+| `building_train_2 / fairbanks_2` | -274.30 | -259.64 | **-168.75** | +38.48% | +35.01% |
+| `building_train_4 / fairbanks_4` | -64.12 | -40.64 | **-29.30** | +54.30% | +27.90% |
+| `building_train_5 / fairbanks_5` | -27.84 | -28.63 | **-13.09** | +52.98% | +54.28% |
+| `building_train_7 / fairbanks_7` | -114.74 | **-56.27** | -56.58 | +50.69% | -0.55% |
+| `building_train_8 / fairbanks_8` | -161.71 | **-159.06** | -210.81 | -30.36% | -32.53% |
+| `building_train_1 / phoenix_5` | -243.25 | -237.44 | **-182.14** | +25.12% | +23.29% |
+| `building_train_2 / phoenix_6` | -186.65 | **-155.02** | -163.62 | +12.34% | -5.55% |
+| `building_train_4 / phoenix_8` | -32.96 | -28.31 | **-20.70** | +37.20% | +26.88% |
+| `building_train_5 / phoenix_1` | -64.81 | **-47.99** | -67.37 | -3.95% | -40.38% |
+| `building_train_7 / phoenix_3` | -52.04 | **-49.44** | -71.68 | -37.74% | -44.98% |
+| `building_train_8 / phoenix_4` | -285.84 | -247.27 | **-172.79** | +39.55% | +30.12% |
+| `building_train_1 / singapore_8` | -73.34 | **-61.93** | -86.87 | -18.45% | -40.27% |
+| `building_train_2 / singapore_1` | -46.72 | -49.46 | **-41.37** | +11.45% | +16.36% |
+| `building_train_4 / singapore_3` | -77.92 | **-63.91** | -75.45 | +3.17% | -18.06% |
+| `building_train_5 / singapore_4` | -158.99 | **-123.63** | -162.55 | -2.24% | -31.48% |
+| `building_train_7 / singapore_6` | -61.50 | **-49.40** | -71.30 | -15.93% | -44.33% |
+| `building_train_8 / singapore_7` | -156.08 | **-86.20** | -89.17 | +42.87% | -3.45% |
+
+### 3. Tổng theo trạm thời tiết (5 trạm)
+
+| Trạm thời tiết | `pid_water` | `tv3_q50` | `tv1_rules` | `tv1_rules` so với `pid_water` (%) | `tv1_rules` so với `tv3_q50` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `atlanta` | -380.55 | **-309.19** | -315.51 | +17.09% | -2.04% |
+| `denver` | -414.21 | **-273.29** | -390.09 | +5.82% | -42.74% |
+| `fairbanks` | -1406.10 | -1303.16 | **-719.49** | +48.83% | +44.79% |
+| `phoenix` | -865.55 | -765.47 | **-678.30** | +21.63% | +11.39% |
+| `singapore` | -574.55 | **-434.53** | -526.71 | +8.33% | -21.21% |
+
+### 4. Tổng theo tòa nhà (6 tòa nhà)
+
+| Tòa nhà | `pid_water` | `tv3_q50` | `tv1_rules` | `tv1_rules` so với `pid_water` (%) | `tv1_rules` so với `tv3_q50` (%) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `building_train_1` | -1174.22 | -1128.83 | **-535.49** | +54.40% | +52.56% |
+| `building_train_2` | -643.78 | -558.99 | **-490.76** | +23.77% | +12.21% |
+| `building_train_4` | -329.76 | -246.87 | **-231.96** | +29.66% | +6.04% |
+| `building_train_5` | -435.10 | **-330.39** | -496.69 | -14.16% | -50.33% |
+| `building_train_7` | -363.16 | **-239.52** | -290.52 | +20.00% | -21.29% |
+| `building_train_8` | -694.94 | **-581.04** | -584.68 | +15.87% | -0.63% |
+
+### 5. Thành phần điểm phạt, tỷ lệ AHU chạy & điểm tương đương leaderboard (`tv1_rules` vs `tv3_q50`, 30 scenario)
+
+Đọc từ `summary.json` và `ahu_log.csv` (`ahu_run_cmds_*`) của `tv1_rules` và `tv3_q50` trên cả 30 scenario ở `2016` bước (`Tiện nghi = 0.6 × total_normalized_productivity_regret`, `Năng lượng = -0.2 × total_normalized_energy_cost`, `Carbon = -0.2 × total_normalized_carbon_emission`):
+
+| Policy | Tổng `total_reward` | Tiện nghi (`0.6`) | Năng lượng (`-0.2`) | Carbon (`-0.2`) | Tỷ lệ AHU chạy TB (30 scenario / gộp toàn bộ ô) | Điểm tương đương leaderboard (`mean(\|total_reward / 2016\|)`) |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| `tv1_rules` | **-2630.12** | -1528.50 (`58.12%`) | -619.36 (`23.55%`) | -482.25 (`18.34%`) | `59.73%` (`59.54%`) | **0.043487** (`0.0435`) |
+| `tv3_q50` | -3085.64 | -1733.82 (`56.19%`) | -719.67 (`23.32%`) | -632.16 (`20.49%`) | `33.08%` (`31.92%`) | 0.051019 (`0.0510`) |
+
+### 6. Tổng thời gian chạy
+
+- Bước 0 (`tv1_rules`, `building_train_1 / denver_7`, `288` bước): `38.98` giây (`0.65` phút).
+- Bước 1 (`tv1_rules`, 30 lệnh, `2016` bước):
+  - Tổng `Measure-Command` cả 30 lệnh: `7,272.21` giây (`121.20` phút / `2.02` giờ), trong đó lệnh 8 (`building_train_2 / fairbanks_2`) ghi nhận `3,459.44` giây (`57.66` phút) do máy tính vào trạng thái nghỉ giữa phiên chạy.
+  - Tổng `Measure-Command` 29 lệnh còn lại (không tính lệnh 8 có thời gian máy nghỉ): `3,812.77` giây (`63.55` phút / `1.06` giờ).
