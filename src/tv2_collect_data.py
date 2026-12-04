@@ -20,11 +20,14 @@ from pathlib import Path
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent
 STARTER_KIT_ROOT = REPO_ROOT / "starter-kit"
-for p in (str(REPO_ROOT), str(STARTER_KIT_ROOT)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+KAGGLE_COMP_ROOT = Path("/kaggle/input/competitions/neurips-2026-smart-buildings")
+
+for p in (SCRIPT_DIR, REPO_ROOT, STARTER_KIT_ROOT, KAGGLE_COMP_ROOT):
+    if p.exists() and str(p) not in sys.path:
+        sys.path.insert(0, str(p))
 
 from smart_buildings.evaluate import (  # noqa: E402
     POLICY_MAP,
@@ -35,9 +38,41 @@ from smart_buildings.evaluate import (  # noqa: E402
     resolve_config_dirs,
     validate_action,
 )
-from src.tv2_learned import BuildingFeatureExtractor  # noqa: E402
+try:  # noqa: E402
+    from src.tv2_learned import BuildingFeatureExtractor
+except ImportError:  # noqa: E402
+    from tv2_learned import BuildingFeatureExtractor
 
 TEACHER_CANDIDATES = ("pid_water", "pid", "fixed_setpoint", "bang_bang")
+
+
+def _default_scenarios_dir() -> Path:
+    local_dir = STARTER_KIT_ROOT / "smart_buildings" / "training_scenarios"
+    if local_dir.exists():
+        return local_dir
+    kaggle_dir = KAGGLE_COMP_ROOT / "smart_buildings" / "training_scenarios"
+    if kaggle_dir.exists():
+        return kaggle_dir
+    return local_dir
+
+
+def _default_output_path() -> Path:
+    if Path("/kaggle/working").exists() and not STARTER_KIT_ROOT.exists():
+        return Path("/kaggle/working/tv2_rollout.npz")
+    return REPO_ROOT / "data" / "tv2_rollout.npz"
+
+
+def _find_baseline_returns(explicit_path: Path | None) -> Path | None:
+    candidates = [
+        explicit_path,
+        STARTER_KIT_ROOT / "baseline_returns.json",
+        SCRIPT_DIR / "baseline_returns.json",
+        KAGGLE_COMP_ROOT / "baseline_returns.json",
+    ]
+    for cand in candidates:
+        if cand is not None and cand.exists():
+            return cand
+    return None
 
 
 def choose_teacher_name(
@@ -70,8 +105,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--scenarios-dir",
         type=Path,
-        default=STARTER_KIT_ROOT / "smart_buildings" / "training_scenarios",
+        default=_default_scenarios_dir(),
         help="Directory containing generated scenarios.",
+    )
+    parser.add_argument(
+        "--baseline-returns",
+        type=Path,
+        default=None,
+        help="Optional path to baseline_returns.json.",
     )
     parser.add_argument(
         "--buildings",
@@ -100,8 +141,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output",
         type=Path,
-        default=REPO_ROOT / "data" / "tv2_rollout.npz",
-        help="Output .npz path (default: data/tv2_rollout.npz).",
+        default=_default_output_path(),
+        help="Output .npz path (default: data/tv2_rollout.npz or /kaggle/working/tv2_rollout.npz).",
     )
     return parser
 
@@ -111,11 +152,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.stride < 1:
         raise ValueError("--stride must be >= 1")
 
-    baseline_returns_path = STARTER_KIT_ROOT / "baseline_returns.json"
+    baseline_returns_path = _find_baseline_returns(args.baseline_returns)
     baseline_returns: dict[str, dict[str, float]] = {}
-    if baseline_returns_path.exists():
+    if baseline_returns_path is not None:
         with open(baseline_returns_path) as f:
             baseline_returns = json.load(f)
+        print(f"Loaded baseline returns from {baseline_returns_path}", flush=True)
 
     config_dirs = resolve_config_dirs(
         scenarios_dir=args.scenarios_dir,
@@ -128,21 +170,31 @@ def main(argv: list[str] | None = None) -> int:
 
     x_zone_chunks: list[np.ndarray] = []
     y_zone_chunks: list[np.ndarray] = []
+    b_zone_chunks: list[np.ndarray] = []
     x_ahu_chunks: list[np.ndarray] = []
     y_ahu_chunks: list[np.ndarray] = []
+    b_ahu_chunks: list[np.ndarray] = []
     x_plant_chunks: list[np.ndarray] = []
     y_plant_chunks: list[np.ndarray] = []
+    b_plant_chunks: list[np.ndarray] = []
+    building_to_id: dict[str, int] = {}
 
     t_start = time.time()
     total_steps_recorded = 0
 
     print(
         f"Collecting TV2 rollouts on {len(config_dirs)} scenario(s), "
-        f"steps={args.steps}, stride={args.stride}, teacher={args.teacher}..."
+        f"steps={args.steps}, stride={args.stride}, teacher={args.teacher}...",
+        flush=True,
     )
 
     for idx, config_dir in enumerate(config_dirs, start=1):
-        scenario_key = f"{config_dir.parent.name}/{config_dir.name}"
+        building_name = config_dir.parent.name
+        if building_name not in building_to_id:
+            building_to_id[building_name] = len(building_to_id)
+        b_id = building_to_id[building_name]
+
+        scenario_key = f"{building_name}/{config_dir.name}"
         teacher_key = choose_teacher_name(scenario_key, args.teacher, baseline_returns)
 
         env = load_hybrid_environment(config_dir / "config.gin")
@@ -168,14 +220,19 @@ def main(argv: list[str] | None = None) -> int:
 
             if step % args.stride == 0:
                 y_zone, y_ahu, y_plant = extractor.extract_targets_from_action(action)
-                if len(feats["zone_features"]) > 0:
+                n_z = len(feats["zone_features"])
+                n_a = len(feats["ahu_features"])
+                if n_z > 0:
                     x_zone_chunks.append(feats["zone_features"])
                     y_zone_chunks.append(y_zone)
-                if len(feats["ahu_features"]) > 0:
+                    b_zone_chunks.append(np.full(n_z, b_id, dtype=np.int32))
+                if n_a > 0:
                     x_ahu_chunks.append(feats["ahu_features"])
                     y_ahu_chunks.append(y_ahu)
+                    b_ahu_chunks.append(np.full(n_a, b_id, dtype=np.int32))
                 x_plant_chunks.append(feats["plant_features"][None, :])
                 y_plant_chunks.append(y_plant[None, :])
+                b_plant_chunks.append(np.array([b_id], dtype=np.int32))
                 total_steps_recorded += 1
 
             obs, reward, terminated, truncated, _ = env.step(action)
@@ -187,25 +244,36 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"[{idx}/{len(config_dirs)}] {scenario_key:<30} "
             f"teacher={teacher_key:<14} steps={steps_ran} "
-            f"return={ep_reward:>10.2f} ({time.time() - t_ep:.1f}s)"
+            f"return={ep_reward:>10.2f} ({time.time() - t_ep:.1f}s)",
+            flush=True,
         )
 
     x_zone = np.concatenate(x_zone_chunks, axis=0).astype(np.float32)
     y_zone = np.concatenate(y_zone_chunks, axis=0).astype(np.float32)
+    b_zone = np.concatenate(b_zone_chunks, axis=0).astype(np.int32)
     x_ahu = np.concatenate(x_ahu_chunks, axis=0).astype(np.float32)
     y_ahu = np.concatenate(y_ahu_chunks, axis=0).astype(np.float32)
+    b_ahu = np.concatenate(b_ahu_chunks, axis=0).astype(np.int32)
     x_plant = np.concatenate(x_plant_chunks, axis=0).astype(np.float32)
     y_plant = np.concatenate(y_plant_chunks, axis=0).astype(np.float32)
+    b_plant = np.concatenate(b_plant_chunks, axis=0).astype(np.int32)
+    building_names = np.array(
+        [name for name, _ in sorted(building_to_id.items(), key=lambda kv: kv[1])]
+    )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         args.output,
         X_zone=x_zone,
         y_zone=y_zone,
+        b_zone=b_zone,
         X_ahu=x_ahu,
         y_ahu=y_ahu,
+        b_ahu=b_ahu,
         X_plant=x_plant,
         y_plant=y_plant,
+        b_plant=b_plant,
+        building_names=building_names,
     )
     size_mb = args.output.stat().st_size / (1024 * 1024)
     print(
