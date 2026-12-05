@@ -121,7 +121,7 @@ def train_one_model(
     val_y_t = torch.from_numpy(y_va.astype(np.float32)).to(device)
 
     model = SimpleMLP(x.shape[1], y.shape[1], hidden_dim=args.hidden_dim).to(device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
     best_val = float("inf")
     best_state: dict[str, torch.Tensor] = {
@@ -213,6 +213,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--batch-size", type=int, default=1024)
     parser.add_argument("--hidden-dim", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--weight-decay", type=float, default=1e-4)
     parser.add_argument("--comfort-weight", type=float, default=1.0)
     parser.add_argument("--val-building-idx", type=int, default=-1)
     parser.add_argument("--seed", type=int, default=42)

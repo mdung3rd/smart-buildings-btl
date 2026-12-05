@@ -1,3 +1,5 @@
 date,member,version,description,public_score,notes
 2026-11-28,TV2,v2,TV2 v1 khung policy fallback,0.08913,Submit lan 1 thanh cong
 2026-11-30,TV2,v3,TV2 MLP v1: 3 mang MLP hidden=64 epochs=25,0.07218,Giam 19% so voi fallback 0.08913
+2026-12-04,TV2,v4,TV2 MLP v2: hidden=128 epochs=35 comfort_weight=3.0,0.06707,Vuot tv3_worst (0.06867)
+2026-12-05,TV2,v6,TV2 RL v1: Residual PPO 200k steps tren ZonePI,0.01766,Giam 73.7% so voi MLP v2 (0.06707)
