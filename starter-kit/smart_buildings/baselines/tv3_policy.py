@@ -3,11 +3,16 @@ from typing import Any
 
 import numpy as np
 
-from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
 from smart_buildings.baselines.pid_plus import (
+    ECON_K_PER_PA,
+    MIN_STATIC_PRESSURE_PA,
     PIDWorstZonePolicy,
     PIDEconomizerPolicy,
     PIDProportionalReheatPolicy,
+    PIDWaterResetPolicy,
+    STATIC_PRESSURE_MAX_PA,
+    SUPPLY_AIR_MAX_K,
+    SUPPLY_AIR_MIN_K,
 )
 
 class TV3Policy(PIDWaterResetPolicy):
@@ -256,6 +261,214 @@ class TV3ZonePI(TV3Q50):
                 continuous[ctrl["pressure_idx"]] = np.float32(self.WORK_PRESSURE_NORM)
             if ctrl.get("recirc_idx") is not None:
                 continuous[ctrl["recirc_idx"]] = np.float32(1.0)
+            discrete[ctrl["run_discrete_idx"]] = 1
+
+        reheat_demands = [max(0.0, u) for u in all_zone_us]
+        max_rh = max(reheat_demands) if reheat_demands else 0.0
+        mean_rh = float(np.mean(reheat_demands)) if reheat_demands else 0.0
+        any_heat = max_rh > 0.01
+
+        if self.water_temp_idx is not None:
+            if any_heat:
+                frac = float(
+                    np.clip(
+                        max(self.WATER_REHEAT_GAIN * mean_rh, self.WATER_MAX_WEIGHT * max_rh),
+                        0.0,
+                        1.0,
+                    )
+                )
+                continuous[self.water_temp_idx] = np.float32(2.0 * frac - 1.0)
+            else:
+                continuous[self.water_temp_idx] = np.float32(-1.0)
+        if self.water_pressure_idx is not None:
+            continuous[self.water_pressure_idx] = np.float32(1.0 if any_heat else -1.0)
+        if 0 <= self.water_discrete_idx < self.n_discrete:
+            discrete[self.water_discrete_idx] = 1 if any_heat else 0
+
+        return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+class TV3ZonePIv2(TV3ZonePI):
+    """Bước 3 (Tầng 1): mở rộng TV3ZonePI thêm 3 cơ chế tiết kiệm năng lượng tự viết:
+
+    1. Dịch mục tiêu tiết kiệm theo từng vùng (EMA của u đẩy target về biên rẻ của dải tiện nghi).
+    2. Hạ ngưỡng sưởi cuối tuần (WEEKEND_HEAT_SETBACK_K) vì thứ 7/CN không có người.
+    3. Giữ AHU đang làm mát chạy ổn định ngoài giờ (COOL_HOLD_STEPS) + giải chuẩn hóa
+       nhiệt độ ngoài trời (Kelvin) cho economizer.
+    """
+
+    ZONE_SHIFT_K: float = 0.6
+    ZONE_MARGIN_K: float = 0.3
+    ZONE_EMA_STEPS: int = 144
+    WEEKEND_HEAT_SETBACK_K: float = 6.0
+    COOL_HOLD_STEPS: int = 288
+
+    @property
+    def name(self) -> str:
+        return "tv3_zpi2"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        oat_meta = self.observation_normalization_metadata.get(
+            "outside_air_temperature_sensor"
+        )
+        if oat_meta is not None:
+            self._oat_mean = float(oat_meta["sample_mean"])
+            self._oat_std = float(oat_meta["sample_std"])
+        else:
+            self._oat_mean = None
+            self._oat_std = None
+
+    def reset(self) -> None:
+        super().reset()
+        self._zone_u_ema: dict[str, float] = {}
+        self._cool_hold_rem: dict[int, int] = {}
+        self._cool_hold_cmd: dict[int, tuple[float, float, float]] = {}
+
+    def _denormalize_oat(self, raw_val: float) -> float:
+        if not np.isfinite(raw_val):
+            return raw_val
+        if raw_val < 150.0 and self._oat_mean is not None and self._oat_std is not None:
+            return raw_val * self._oat_std + self._oat_mean
+        return raw_val
+
+    def _econ_recirc(
+        self, obs: np.ndarray, ctrl: dict[str, Any], u: float, low: float, pressure_norm: float
+    ) -> float:
+        oat_idx = ctrl.get("oat_idx")
+        if u >= 0.0 or oat_idx is None:
+            return 1.0
+        outside = self._denormalize_oat(float(obs[oat_idx]))
+        inside = float(
+            np.mean([self._denormalize_zone_temp(float(obs[j])) for j in ctrl["zone_obs_indices"]])
+        )
+        if not np.isfinite(outside) or outside >= inside:
+            return 1.0
+        pressure_pa = max(
+            (pressure_norm + 1.0) * 0.5 * STATIC_PRESSURE_MAX_PA,
+            MIN_STATIC_PRESSURE_PA,
+        )
+        if (inside - outside) <= pressure_pa * ECON_K_PER_PA:
+            return 1.0
+        target = SUPPLY_AIR_MIN_K + (u + 1.0) * 0.5 * (SUPPLY_AIR_MAX_K - SUPPLY_AIR_MIN_K)
+        target = max(target, low)
+        if inside <= target:
+            return 1.0
+        f = (inside - target) / (inside - outside)
+        recirc = float(np.clip(1.0 - f, 0.0, 1.0))
+        return float(2.0 * recirc - 1.0)
+
+    def _recirculation(self, obs, ctrl, u: float, low: float, high: float) -> float:
+        return self._econ_recirc(obs, ctrl, u, low, self._commanded_pressure(u))
+
+    def get_action(self, obs: np.ndarray) -> dict[str, Any]:
+        hour, day = self._get_hour_and_day(obs)
+        is_weekday = day < 5
+        start_h = max(0, self.morning_start_hour - self.PRECOND_HOURS)
+        is_active_work = is_weekday and (start_h <= hour < self.evening_start_hour)
+
+        if not is_active_work:
+            for vav_id in self._zone_int:
+                self._zone_int[vav_id] *= self.NIGHT_INT_DECAY
+
+            orig_eco = self.eco_temp_window
+            if not is_weekday and self.WEEKEND_HEAT_SETBACK_K > 0.0:
+                self.eco_temp_window = (
+                    orig_eco[0] - self.WEEKEND_HEAT_SETBACK_K,
+                    orig_eco[1],
+                )
+            try:
+                action = TV3Q50.get_action(self, obs)
+            finally:
+                self.eco_temp_window = orig_eco
+
+            if self.COOL_HOLD_STEPS > 0:
+                cont = action["continuous_action"]
+                disc = action["discrete_action"]
+                for i, ctrl in enumerate(self.ahu_controllers):
+                    if not ctrl["zone_obs_indices"]:
+                        continue
+                    r_idx = ctrl["run_discrete_idx"]
+                    t_idx = ctrl["temp_idx"]
+                    p_idx = ctrl["pressure_idx"]
+                    rc_idx = ctrl.get("recirc_idx")
+                    is_on = int(disc[r_idx]) == 1
+                    u_cmd = float(cont[t_idx])
+                    if is_on and u_cmd < 0.0:
+                        p_val = float(cont[p_idx]) if p_idx is not None else -1.0
+                        rc_val = float(cont[rc_idx]) if rc_idx is not None else 1.0
+                        self._cool_hold_cmd[i] = (u_cmd, p_val, rc_val)
+                        self._cool_hold_rem[i] = self.COOL_HOLD_STEPS
+                    elif is_on and u_cmd >= 0.0:
+                        self._cool_hold_rem[i] = 0
+                    elif self._cool_hold_rem.get(i, 0) > 0 and i in self._cool_hold_cmd:
+                        u_h, p_h, rc_h = self._cool_hold_cmd[i]
+                        disc[r_idx] = 1
+                        cont[t_idx] = np.float32(u_h)
+                        if p_idx is not None:
+                            cont[p_idx] = np.float32(p_h)
+                        if rc_idx is not None:
+                            cont[rc_idx] = np.float32(rc_h)
+                        self._cool_hold_rem[i] -= 1
+            return action
+
+        # Giờ làm việc: reset cooling hold, chạy Per-zone PI + dịch mục tiêu tiết kiệm
+        self._cool_hold_rem.clear()
+        low_temp, high_temp = self.comfort_temp_window
+        continuous = np.zeros(self.n_continuous, dtype=np.float32)
+        discrete = np.zeros(self.n_discrete, dtype=np.int32)
+        for idx in self.recirculation_indices:
+            continuous[idx] = 1.0
+
+        alpha = 1.0 / max(1, self.ZONE_EMA_STEPS)
+        all_zone_us: list[float] = []
+
+        for ctrl in self.ahu_controllers:
+            if not ctrl["zones"]:
+                continue
+
+            ahu_zone_us: list[float] = []
+            for vav_id, obs_idx, action_indices in ctrl["zones"]:
+                temp = self._denormalize_zone_temp(float(obs[obs_idx]))
+                lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                mid = 0.5 * (lo + hi)
+                ema = self._zone_u_ema.get(vav_id, 0.0)
+                shift = -self.ZONE_SHIFT_K * float(np.clip(ema, -1.0, 1.0))
+                lo_lim = min(mid, lo + self.ZONE_MARGIN_K)
+                hi_lim = max(mid, hi - self.ZONE_MARGIN_K)
+                target = float(np.clip(mid + shift, lo_lim, hi_lim))
+
+                err = target - temp
+                integ = self._zone_int.get(vav_id, 0.0)
+                u_raw = self.ZONE_KP * err + self.ZONE_KI * integ
+                u = float(np.clip(u_raw, -1.0, 1.0))
+
+                if not ((u_raw >= 1.0 and err > 0.0) or (u_raw <= -1.0 and err < 0.0)):
+                    integ = float(
+                        np.clip(integ + err, -self.ZONE_INT_LIMIT, self.ZONE_INT_LIMIT)
+                    )
+                self._zone_int[vav_id] = integ
+                self._zone_u_ema[vav_id] = (1.0 - alpha) * ema + alpha * u
+
+                if action_indices:
+                    damper_idx = action_indices.get("supply_air_damper_percentage_command")
+                    if damper_idx is not None:
+                        continuous[damper_idx] = np.float32(2.0 * abs(u) - 1.0)
+                    reheat_idx = action_indices.get("reheat_valve_percentage_command")
+                    if reheat_idx is not None:
+                        continuous[reheat_idx] = np.float32(2.0 * max(0.0, u) - 1.0)
+
+                ahu_zone_us.append(u)
+                all_zone_us.append(u)
+
+            u_ahu = float(np.quantile(ahu_zone_us, self.SUPPLY_QUANTILE))
+            continuous[ctrl["temp_idx"]] = np.float32(np.clip(u_ahu, -1.0, 1.0))
+            if ctrl["pressure_idx"] is not None:
+                continuous[ctrl["pressure_idx"]] = np.float32(self.WORK_PRESSURE_NORM)
+            if ctrl.get("recirc_idx") is not None:
+                continuous[ctrl["recirc_idx"]] = np.float32(
+                    self._econ_recirc(obs, ctrl, u_ahu, low_temp, self.WORK_PRESSURE_NORM)
+                )
             discrete[ctrl["run_discrete_idx"]] = 1
 
         reheat_demands = [max(0.0, u) for u in all_zone_us]
