@@ -452,6 +452,29 @@ class BuildingFeatureExtractor:
         )
         return y_zone, y_ahu, y_plant
 
+    def append_base_action_features(
+        self, feats: dict[str, np.ndarray], base_action: Mapping[str, np.ndarray]
+    ) -> dict[str, np.ndarray]:
+        """Append base policy continuous commands so residual MLPs see the baseline proposal."""
+        y_z, y_a, y_p = self.extract_targets_from_action(base_action)
+        zf, af, pf = feats["zone_features"], feats["ahu_features"], feats["plant_features"]
+        z_out = (
+            np.concatenate([zf, y_z], axis=1)
+            if len(zf) > 0
+            else np.zeros((0, len(ZONE_FEATURE_NAMES) + 2), np.float32)
+        )
+        a_out = (
+            np.concatenate([af, y_a[:, :3]], axis=1)
+            if len(af) > 0
+            else np.zeros((0, len(AHU_FEATURE_NAMES) + 3), np.float32)
+        )
+        p_out = np.concatenate([pf, y_p[:2]], axis=0)
+        return {
+            "zone_features": z_out.astype(np.float32),
+            "ahu_features": a_out.astype(np.float32),
+            "plant_features": p_out.astype(np.float32),
+        }
+
     def apply_residual_to_base(
         self,
         base_action: Mapping[str, np.ndarray],
@@ -534,7 +557,8 @@ class TV2LearnedPolicy:
         self.disc_low, self.disc_high = np.asarray(d_sp.low, np.int32), np.asarray(d_sp.high, np.int32)
 
         resolved = Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
-        self.has_weights, self.base_mode, self.res_scale_cont = False, "none", 0.4
+        self.has_weights, self.base_mode, self.res_scale_cont = False, "none", 0.25
+        self.use_base_action_feats = False
         self.base_policy: Any = None
         self.zone_mlp = self.ahu_mlp = self.plant_mlp = None
 
@@ -548,6 +572,8 @@ class TV2LearnedPolicy:
                 self.base_mode = str(np.asarray(data["base_mode"]).item())
             if "res_scale_cont" in data.files:
                 self.res_scale_cont = float(np.asarray(data["res_scale_cont"]).item())
+            if "use_base_action_feats" in data.files:
+                self.use_base_action_feats = bool(int(np.asarray(data["use_base_action_feats"]).item()))
             if self.base_mode != "none":
                 self.base_policy = create_base_policy(self.base_mode, building_meta_data, action_spec)
         else:
@@ -586,14 +612,24 @@ class TV2LearnedPolicy:
     def get_action(self, obs: np.ndarray) -> dict[str, np.ndarray]:
         feats = self.extractor.extract(obs)
         if self.has_weights and self.base_policy is not None:
-            raw_z, raw_a, raw_p = self._predict_ml(feats)
-            cont, disc = self.extractor.apply_residual_to_base(
-                self.base_policy.get_action(obs),
-                np.tanh(raw_z) if len(raw_z) > 0 else raw_z,
-                np.tanh(raw_a) if len(raw_a) > 0 else raw_a,
-                np.tanh(raw_p),
-                res_scale_cont=self.res_scale_cont,
-            )
+            base_action = self.base_policy.get_action(obs)
+            if getattr(self.base_policy, "_pi_active", True):
+                ml_feats = (
+                    self.extractor.append_base_action_features(feats, base_action)
+                    if self.use_base_action_feats
+                    else feats
+                )
+                raw_z, raw_a, raw_p = self._predict_ml(ml_feats)
+                cont, disc = self.extractor.apply_residual_to_base(
+                    base_action,
+                    np.tanh(raw_z) if len(raw_z) > 0 else raw_z,
+                    np.tanh(raw_a) if len(raw_a) > 0 else raw_a,
+                    np.tanh(raw_p),
+                    res_scale_cont=self.res_scale_cont,
+                )
+            else:
+                cont = np.asarray(base_action["continuous_action"], dtype=np.float32).copy()
+                disc = np.asarray(base_action["discrete_action"], dtype=np.int32).copy()
         else:
             yz, ya, yp = self._predict_ml(feats) if self.has_weights else self._predict_fallback(feats)
             cont = np.full(self.n_continuous, -1.0, dtype=np.float32)

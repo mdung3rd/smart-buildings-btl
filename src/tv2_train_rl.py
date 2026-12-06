@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Simple Residual PPO trainer built on TV2 features and ZonePIBasePolicy.
+"""Simple Residual PPO v2 trainer over ZonePIBasePolicy with held-out validation.
 
-Trains 3 tiny continuous residual MLPs (Zone, AHU, Plant) directly from building
-reward using PPO, starting from ``zone_pi`` (or ``pid_water``) and keeping the
-base controller's safe on/off equipment switches untouched.
+Upgrades over RL v1:
+1. Feeds baseline actions (``base_action``) into Zone/AHU/Plant MLPs (13/17/13 dims).
+2. Evaluates deterministically on held-out building (default: ``building_train_8``)
+   against the raw base controller and only saves ``_best.npz`` when RL beats it.
+3. Uses tighter residual scale (0.25), calmer exploration (log_std=-2.0), and
+   leaves off-hours/weekend night setback strictly to the base rule.
 
 Example usage:
-    # Fast smoke test (~20s on Kaggle)
-    python src/tv2_train_rl.py --num-envs 2 --episode-steps 40 --rollout-steps 20 --total-steps 80
+    # Fast smoke test (~25s on Kaggle)
+    python src/tv2_train_rl.py --num-envs 2 --episode-steps 40 --rollout-steps 20 --total-steps 80 --eval-every 1
 
-    # Real training run on Kaggle
+    # Full Kaggle RL v2 training run
     python /kaggle/input/datasets/hieudohuy/tv2-smart-buildings-src/tv2_train_rl.py \
-        --num-envs 4 --episode-steps 2016 --rollout-steps 512 --total-steps 200000
+        --num-envs 4 --episode-steps 2016 --rollout-steps 512 --total-steps 500000
 """
 
 from __future__ import annotations
@@ -55,6 +58,7 @@ try:  # noqa: E402
         PLANT_FEATURE_NAMES,
         ZONE_FEATURE_NAMES,
         BuildingFeatureExtractor,
+        TV2LearnedPolicy,
         create_base_policy,
     )
     from src.tv2_train import SimpleMLP
@@ -64,6 +68,7 @@ except ImportError:  # noqa: E402
         PLANT_FEATURE_NAMES,
         ZONE_FEATURE_NAMES,
         BuildingFeatureExtractor,
+        TV2LearnedPolicy,
         create_base_policy,
     )
     from tv2_train import SimpleMLP
@@ -90,24 +95,26 @@ def _is_kaggle() -> bool:
 class ResidualActorCritic(nn.Module):
     """3-level continuous Residual Actor (Zone, AHU, Plant) + Critic."""
 
-    def __init__(self, hidden_dim: int = 64, res_scale: float = 0.4) -> None:
+    def __init__(self, hidden_dim: int = 64, res_scale: float = 0.25) -> None:
         super().__init__()
         self.res_scale = float(res_scale)
-        z_dim, a_dim, p_dim = len(ZONE_FEATURE_NAMES), len(AHU_FEATURE_NAMES), len(PLANT_FEATURE_NAMES)
+        z_dim = len(ZONE_FEATURE_NAMES) + 2
+        a_dim = len(AHU_FEATURE_NAMES) + 3
+        p_dim = len(PLANT_FEATURE_NAMES) + 2
         self.zone_actor = SimpleMLP(z_dim, 2, hidden_dim=hidden_dim)
         self.ahu_actor = SimpleMLP(a_dim, 3, hidden_dim=hidden_dim)
         self.plant_actor = SimpleMLP(p_dim, 2, hidden_dim=hidden_dim)
         for mlp in (self.zone_actor, self.ahu_actor, self.plant_actor):
-            nn.init.orthogonal_(mlp.fc2.weight, gain=0.01)
+            nn.init.orthogonal_(mlp.fc2.weight, gain=1e-3)
             nn.init.zeros_(mlp.fc2.bias)
 
-        self.zone_log_std = nn.Parameter(torch.full((2,), -1.5))
-        self.ahu_log_std = nn.Parameter(torch.full((3,), -1.5))
-        self.plant_log_std = nn.Parameter(torch.full((2,), -1.5))
+        self.zone_log_std = nn.Parameter(torch.full((2,), -2.0))
+        self.ahu_log_std = nn.Parameter(torch.full((3,), -2.0))
+        self.plant_log_std = nn.Parameter(torch.full((2,), -2.0))
         self.critic = SimpleMLP(p_dim + a_dim, 1, hidden_dim=hidden_dim)
 
     def dist(self, mlp: SimpleMLP, log_std: torch.Tensor, x: torch.Tensor) -> Normal:
-        return Normal(torch.tanh(mlp(x)) * self.res_scale, torch.exp(log_std.clamp(-3.0, 0.3)))
+        return Normal(torch.tanh(mlp(x)) * self.res_scale, torch.exp(log_std.clamp(-3.5, 0.0)))
 
     def value(self, pf: torch.Tensor, am: torch.Tensor) -> torch.Tensor:
         return self.critic(torch.cat([pf, am], dim=-1)).squeeze(-1)
@@ -117,7 +124,7 @@ class ResidualActorCritic(nn.Module):
         zf = torch.from_numpy(s["zone_f"]).to(device)
         af = torch.from_numpy(s["ahu_f"]).to(device)
         pf = torch.from_numpy(s["plant_f"]).to(device).unsqueeze(0)
-        am = af.mean(dim=0, keepdim=True) if len(af) > 0 else torch.zeros((1, len(AHU_FEATURE_NAMES)), device=device)
+        am = af.mean(dim=0, keepdim=True) if len(af) > 0 else torch.zeros((1, len(AHU_FEATURE_NAMES) + 3), device=device)
         val = float(self.value(pf, am).item())
 
         def sample_level(mlp, log_std, x, mask_np):
@@ -147,17 +154,31 @@ class _Runner:
         self.config_dirs, self.ep_steps, self.base_mode = config_dirs, ep_steps, base_mode
         self.rng = np.random.default_rng(seed)
         self.env = self.spec = self.base = self.ext = self.obs = self.base_act = None
-        self.steps = self.ep_ret = 0.0
+        self.last_pi_active = True
+        self.steps = 0
+        self.ep_ret = 0.0
 
     def _pack(self, obs: np.ndarray) -> dict[str, np.ndarray]:
         self.base_act = self.base.get_action(obs)
-        f = self.ext.extract(obs)
+        self.last_pi_active = bool(getattr(self.base, "_pi_active", True))
+        f = self.ext.append_base_action_features(self.ext.extract(obs), self.base_act)
         af, disc = f["ahu_features"], self.base_act["discrete_action"]
-        am = af.mean(axis=0) if len(af) > 0 else np.zeros(len(AHU_FEATURE_NAMES), np.float32)
-        a_on = np.array([1.0 if (a["run_discrete_idx"] is not None and disc[a["run_discrete_idx"]] == 1) else 0.0 for a in self.ext.ahu_entries], np.float32)
-        z_on = np.array([a_on[z["ahu_pos"]] for z in self.ext.zone_entries], np.float32)
-        p_on = np.float32(1.0 if (self.ext.water_discrete_idx is not None and disc[self.ext.water_discrete_idx] == 1) else 0.0)
-        return {"zone_f": f["zone_features"], "ahu_f": af, "plant_f": f["plant_features"], "ahu_mean_f": am.astype(np.float32), "z_mask": z_on, "a_mask": a_on, "p_mask": p_on}
+        am = af.mean(axis=0) if len(af) > 0 else np.zeros(len(AHU_FEATURE_NAMES) + 3, np.float32)
+        if self.last_pi_active:
+            a_on = np.array(
+                [1.0 if (a["run_discrete_idx"] is not None and disc[a["run_discrete_idx"]] == 1) else 0.0 for a in self.ext.ahu_entries],
+                np.float32,
+            )
+            z_on = np.array([a_on[z["ahu_pos"]] for z in self.ext.zone_entries], np.float32)
+            p_on = np.float32(1.0 if (self.ext.water_discrete_idx is not None and disc[self.ext.water_discrete_idx] == 1) else 0.0)
+        else:
+            a_on = np.zeros(len(self.ext.ahu_entries), np.float32)
+            z_on = np.zeros(len(self.ext.zone_entries), np.float32)
+            p_on = np.float32(0.0)
+        return {
+            "zone_f": f["zone_features"], "ahu_f": af, "plant_f": f["plant_features"],
+            "ahu_mean_f": am.astype(np.float32), "z_mask": z_on, "a_mask": a_on, "p_mask": p_on,
+        }
 
     def reset(self) -> dict[str, np.ndarray]:
         _ensure_scenario_cwd()
@@ -174,7 +195,11 @@ class _Runner:
         return self._pack(self.obs)
 
     def step(self, act: dict[str, Any]) -> tuple[dict[str, np.ndarray], float, bool, float | None]:
-        cont, disc = self.ext.apply_residual_to_base(self.base_act, act["z_act"], act["a_act"], act["p_act"], res_scale_cont=1.0)
+        if self.last_pi_active:
+            cont, disc = self.ext.apply_residual_to_base(self.base_act, act["z_act"], act["a_act"], act["p_act"], res_scale_cont=1.0)
+        else:
+            cont = np.asarray(self.base_act["continuous_action"], np.float32)
+            disc = np.asarray(self.base_act["discrete_action"], np.int32)
         obs, r, term, trunc, _ = self.env.step(validate_action({"continuous_action": cont, "discrete_action": disc}, self.spec))
         self.obs = obs
         self.steps += 1
@@ -309,43 +334,105 @@ def ppo_update(agent: ResidualActorCritic, opt: torch.optim.Optimizer, buf: list
     return float(np.mean(ploss_h)), float(np.mean(vloss_h))
 
 
+def _eval_one_scenario(task: tuple[Path, str, Path | None, int]) -> tuple[str, float]:
+    """Deterministically evaluate either base controller or exported RL weights on 1 scenario."""
+    cfg, base_mode, weights_path, eval_steps = task
+    _ensure_scenario_cwd()
+    env = load_hybrid_environment(cfg / "config.gin")
+    env.metrics_path = None
+    env._occupancy_normalization_constant = 125.0
+    meta = create_building_meta_data(env, cfg)
+    spec = env.action_spec()
+    pol = (
+        create_base_policy(base_mode, meta, spec)
+        if weights_path is None
+        else TV2LearnedPolicy(meta, spec, weights_path=weights_path)
+    )
+    obs, _ = env.reset()
+    ep_ret, steps = 0.0, 0
+    for _ in range(eval_steps):
+        act = validate_action(pol.get_action(obs), spec)
+        obs, r, term, trunc, _ = env.step(act)
+        ep_ret += float(r)
+        steps += 1
+        if term or trunc:
+            break
+    return f"{cfg.parent.name}/{cfg.name}", abs(ep_ret / max(steps, 1))
+
+
+def evaluate_scenarios(
+    val_dirs: list[Path],
+    base_mode: str,
+    weights_path: Path | None,
+    eval_steps: int,
+    num_workers: int,
+) -> tuple[float, float, dict[str, float]]:
+    """Score deterministic rollouts across held-out scenarios."""
+    tasks = [(cfg, base_mode, weights_path, eval_steps) for cfg in val_dirs]
+    if num_workers > 1 and len(tasks) > 1:
+        ctx = mp.get_context("spawn" if os.name == "nt" else "fork")
+        with ctx.Pool(min(num_workers, len(tasks))) as eval_pool:
+            results = eval_pool.map(_eval_one_scenario, tasks)
+    else:
+        results = [_eval_one_scenario(t) for t in tasks]
+    scores = dict(results)
+    vals = list(scores.values())
+    return float(np.mean(vals)), float(np.max(vals)), scores
+
+
 def save_rl_weights(agent: ResidualActorCritic, base_mode: str, path: Path) -> None:
-    payload: dict[str, Any] = {"base_mode": np.array(base_mode), "res_scale_cont": np.array(agent.res_scale, np.float32)}
-    for prefix, mlp, dim in (("zone", agent.zone_actor, len(ZONE_FEATURE_NAMES)), ("ahu", agent.ahu_actor, len(AHU_FEATURE_NAMES)), ("plant", agent.plant_actor, len(PLANT_FEATURE_NAMES))):
+    payload: dict[str, Any] = {
+        "base_mode": np.array(base_mode),
+        "res_scale_cont": np.array(agent.res_scale, np.float32),
+        "use_base_action_feats": np.array(1, np.int32),
+    }
+    specs = (
+        ("zone", agent.zone_actor, len(ZONE_FEATURE_NAMES) + 2),
+        ("ahu", agent.ahu_actor, len(AHU_FEATURE_NAMES) + 3),
+        ("plant", agent.plant_actor, len(PLANT_FEATURE_NAMES) + 2),
+    )
+    for prefix, mlp, dim in specs:
         st = {k: v.detach().cpu().numpy().astype(np.float32) for k, v in mlp.state_dict().items()}
         payload.update({
-            f"{prefix}_x_mean": np.zeros(dim, np.float32), f"{prefix}_x_std": np.ones(dim, np.float32),
-            f"{prefix}_W0": st["fc0.weight"].T, f"{prefix}_b0": st["fc0.bias"],
-            f"{prefix}_W1": st["fc1.weight"].T, f"{prefix}_b1": st["fc1.bias"],
-            f"{prefix}_W2": st["fc2.weight"].T, f"{prefix}_b2": st["fc2.bias"],
+            f"{prefix}_x_mean": np.zeros(dim, np.float32),
+            f"{prefix}_x_std": np.ones(dim, np.float32),
+            f"{prefix}_W0": st["fc0.weight"].T,
+            f"{prefix}_b0": st["fc0.bias"],
+            f"{prefix}_W1": st["fc1.weight"].T,
+            f"{prefix}_b1": st["fc1.bias"],
+            f"{prefix}_W2": st["fc2.weight"].T,
+            f"{prefix}_b2": st["fc2.bias"],
         })
     path.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **payload)
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Train compact TV2 Residual PPO.")
+    p = argparse.ArgumentParser(description="Train compact TV2 Residual PPO v2.")
     p.add_argument("--scenarios-dir", type=Path, default=_default_scenarios_dir())
     p.add_argument("--buildings", nargs="+", default=None)
     p.add_argument("--weathers", nargs="+", default=None)
+    p.add_argument("--val-building", type=str, default="building_train_8")
+    p.add_argument("--eval-every", type=int, default=20)
+    p.add_argument("--eval-steps", type=int, default=None)
     p.add_argument("--base-mode", choices=["zone_pi", "pid_water"], default="zone_pi")
     p.add_argument("--output", type=Path, default=Path("/kaggle/working/tv2_weights_rl.npz") if _is_kaggle() else SCRIPT_DIR / "tv2_weights_rl.npz")
     p.add_argument("--plot-out", type=Path, default=Path("/kaggle/working/tv2_rl_curves.png") if _is_kaggle() else REPO_ROOT / "docs" / "tv2_rl_curves.png")
     p.add_argument("--num-envs", type=int, default=1)
     p.add_argument("--episode-steps", type=int, default=2016)
     p.add_argument("--rollout-steps", type=int, default=256)
-    p.add_argument("--total-steps", type=int, default=200000)
+    p.add_argument("--total-steps", type=int, default=500000)
     p.add_argument("--ppo-epochs", type=int, default=4)
     p.add_argument("--minibatch-size", type=int, default=128)
     p.add_argument("--hidden-dim", type=int, default=64)
-    p.add_argument("--lr", type=float, default=3e-4)
+    p.add_argument("--lr", type=float, default=2e-4)
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--gae-lambda", type=float, default=0.95)
     p.add_argument("--clip-eps", type=float, default=0.2)
     p.add_argument("--vf-coef", type=float, default=0.5)
-    p.add_argument("--ent-coef", type=float, default=0.005)
+    p.add_argument("--ent-coef", type=float, default=0.002)
     p.add_argument("--reward-scale", type=float, default=10.0)
-    p.add_argument("--res-scale", type=float, default=0.4)
+    p.add_argument("--res-scale", type=float, default=0.25)
     p.add_argument("--seed", type=int, default=42)
     args = p.parse_args(argv)
 
@@ -357,17 +444,39 @@ def main(argv: list[str] | None = None) -> int:
     if not cfg_dirs:
         raise FileNotFoundError(f"No scenarios found under {args.scenarios_dir}")
 
-    print(f"TV2 Residual PPO | base={args.base_mode} | device={dev} | scenarios={len(cfg_dirs)} | envs={args.num_envs} | total_steps={args.total_steps:,}", flush=True)
-    pool = _VecEnv(cfg_dirs, args.num_envs, args.episode_steps, args.base_mode, args.seed)
+    val_name = "" if args.val_building.lower() == "none" else args.val_building
+    val_dirs = [d for d in cfg_dirs if val_name and d.parent.name == val_name]
+    train_dirs = [d for d in cfg_dirs if d not in val_dirs]
+    if not val_dirs or not train_dirs:
+        train_dirs, val_dirs = cfg_dirs, []
+    eval_steps = args.episode_steps if args.eval_steps is None else args.eval_steps
+
+    print(
+        f"TV2 Residual PPO v2 | base={args.base_mode} | device={dev} | "
+        f"train={len(train_dirs)} val={len(val_dirs)} ({val_name or 'off'}) | "
+        f"envs={args.num_envs} | res_scale={args.res_scale} | total_steps={args.total_steps:,}",
+        flush=True,
+    )
+
     agent = ResidualActorCritic(hidden_dim=args.hidden_dim, res_scale=args.res_scale).to(dev)
     num_updates = max(1, args.total_steps // (args.rollout_steps * args.num_envs))
     opt = torch.optim.Adam(agent.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.LinearLR(opt, start_factor=1.0, end_factor=0.05, total_iters=num_updates)
 
+    best_path = args.output.with_name(f"{args.output.stem}_best{args.output.suffix}")
+    base_val_mean = base_val_max = None
+    best_score = float("inf")
+    if val_dirs:
+        base_val_mean, base_val_max, base_per_sc = evaluate_scenarios(val_dirs, args.base_mode, None, eval_steps, args.num_envs)
+        best_score = base_val_mean
+        save_rl_weights(agent, args.base_mode, best_path)
+        detail = " ".join(f"{k.split('/')[-1]}={v:.4f}" for k, v in base_per_sc.items())
+        print(f"[Base Held-out] mean={base_val_mean:.5f} max={base_val_max:.5f} | {detail}", flush=True)
+
+    pool = _VecEnv(train_dirs, args.num_envs, args.episode_steps, args.base_mode, args.seed)
     states = pool.reset()
-    min_eps, scores = min(10, len(cfg_dirs)), deque(maxlen=max(10, len(cfg_dirs)))
-    best_score, best_path = float("inf"), args.output.with_name(f"{args.output.stem}_best{args.output.suffix}")
-    logs: dict[str, list[float]] = {"upd": [], "score": [], "ploss": [], "vloss": []}
+    min_eps, scores = min(10, len(train_dirs)), deque(maxlen=max(10, len(train_dirs)))
+    logs: dict[str, list[float]] = {"upd": [], "score": [], "val_upd": [], "val_score": [], "ploss": [], "vloss": []}
     t0 = time.time()
 
     try:
@@ -384,27 +493,60 @@ def main(argv: list[str] | None = None) -> int:
                 states = nxt
 
             with torch.no_grad():
-                nv = [float(agent.value(torch.from_numpy(s["plant_f"]).to(dev).unsqueeze(0), torch.from_numpy(s["ahu_mean_f"]).to(dev).unsqueeze(0)).item()) for s in states]
+                nv = [
+                    float(agent.value(torch.from_numpy(s["plant_f"]).to(dev).unsqueeze(0), torch.from_numpy(s["ahu_mean_f"]).to(dev).unsqueeze(0)).item())
+                    for s in states
+                ]
             pl, vl = ppo_update(agent, opt, buf, nv, args, dev)
             sched.step()
 
             mean_sc = float(np.mean(scores)) if scores else float("nan")
             max_sc = float(np.max(scores)) if scores else float("nan")
-            if len(scores) >= min_eps and mean_sc < best_score:
-                best_score = mean_sc
-                save_rl_weights(agent, args.base_mode, best_path)
             if upd % 5 == 0 or upd == num_updates:
                 save_rl_weights(agent, args.base_mode, args.output)
+
+            val_str = ""
+            if val_dirs and (upd % max(1, args.eval_every) == 0 or upd == num_updates):
+                save_rl_weights(agent, args.base_mode, args.output)
+                v_mean, v_max, _ = evaluate_scenarios(val_dirs, args.base_mode, args.output, eval_steps, args.num_envs)
+                logs["val_upd"].append(upd)
+                logs["val_score"].append(v_mean)
+                delta = v_mean - base_val_mean
+                improved = ""
+                if v_mean < best_score and v_max <= base_val_max * 1.15:
+                    best_score = v_mean
+                    save_rl_weights(agent, args.base_mode, best_path)
+                    improved = " *BEST*"
+                val_str = f" | val={v_mean:.5f}({delta:+.5f}) vmax={v_max:.5f}{improved}"
+            elif not val_dirs and len(scores) >= min_eps and mean_sc < best_score:
+                best_score = mean_sc
+                save_rl_weights(agent, args.base_mode, best_path)
+
             logs["upd"].append(upd)
             logs["score"].append(mean_sc)
             logs["ploss"].append(pl)
             logs["vloss"].append(vl)
-            print(f"[Upd {upd:03d}/{num_updates}] steps={upd*args.rollout_steps*args.num_envs:,} | mean={mean_sc:.5f} worst={max_sc:.5f} best={best_score:.5f} | pl={pl:.4f} vl={vl:.4f} ({(time.time()-t0)/60:.1f}m)", flush=True)
+            print(
+                f"[Upd {upd:03d}/{num_updates}] steps={upd * args.rollout_steps * args.num_envs:,} | "
+                f"tr_mean={mean_sc:.5f} tr_max={max_sc:.5f} best={best_score:.5f}{val_str} | "
+                f"pl={pl:.4f} vl={vl:.4f} ({(time.time() - t0) / 60:.1f}m)",
+                flush=True,
+            )
 
         fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
-        for ax, key, title in zip(axes, ("score", "ploss", "vloss"), ("Episode |Mean Reward|", "Policy Loss", "Value Loss")):
-            ax.plot(logs["upd"], logs[key], lw=2)
-            ax.set_title(title)
+        if val_dirs and logs["val_upd"]:
+            axes[0].plot(logs["val_upd"], logs["val_score"], "o-", lw=2, label="RL v2 (Held-out)")
+            axes[0].axhline(base_val_mean, color="tab:orange", ls="--", lw=1.5, label=f"Base ({base_val_mean:.5f})")
+            axes[0].set_title("Held-out Building Score")
+            axes[0].legend()
+        else:
+            axes[0].plot(logs["upd"], logs["score"], lw=2)
+            axes[0].set_title("Episode |Mean Reward|")
+        axes[1].plot(logs["upd"], logs["ploss"], lw=2, color="tab:orange")
+        axes[1].set_title("Policy Loss")
+        axes[2].plot(logs["upd"], logs["vloss"], lw=2, color="tab:green")
+        axes[2].set_title("Value Loss")
+        for ax in axes:
             ax.set_xlabel("Update")
             ax.grid(alpha=0.3)
         plt.tight_layout()
@@ -414,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         pool.close()
 
-    print(f"Done! Weights: {args.output} ({args.output.stat().st_size / 1024:.1f} KB) | Plot: {args.plot_out}")
+    print(f"Done! Weights: {args.output} ({args.output.stat().st_size / 1024:.1f} KB) | Best: {best_path} ({best_score:.5f}) | Plot: {args.plot_out}")
     return 0
 
 

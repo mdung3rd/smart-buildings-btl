@@ -7,3 +7,5 @@ date,member,notebook,version,runtime_hours,gpu_or_cpu,notes
 2026-12-04,TV2,TV2 Smart Buildings,v4,0.24,CPU,Submit lan 3 (MLP v2 hidden=128 epochs=35 comfort_weight=3.0) - 14m 30s
 2026-12-05,TV2,TV2 Train RL,v3,2.73,CPU,Train Residual PPO tren ZonePI (total_steps=200000 num_envs=4) - 2h 43m 38s
 2026-12-05,TV2,TV2 Smart Buildings,v6,0.23,CPU,Submit lan 4 (RL v1 Residual PPO tren ZonePI) - 13m 34s
+2026-12-05,TV2,TV2 Train RL,v4,9.12,CPU,Train RL v2 Residual PPO tren ZonePI + base_action + held-out b8 (total_steps=500000 num_envs=4) - 9h 7m 10s
+2026-12-06,TV2,TV2 Smart Buildings,v7,0.23,CPU,Submit lan 5 (RL v2 Residual PPO 500k + base_action + held-out b8) - 13m 50s
