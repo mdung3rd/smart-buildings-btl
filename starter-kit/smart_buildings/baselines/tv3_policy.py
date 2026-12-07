@@ -494,3 +494,20 @@ class TV3ZonePIv2(TV3ZonePI):
             discrete[self.water_discrete_idx] = 1 if any_heat else 0
 
         return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+class TV3ZonePICMAES(TV3ZonePIv2):
+    """Bước 5 (Tầng 2): TV3ZonePIv2 với 8 tham số tối ưu tự động bằng CMA-ES trên tập dò 5 khí hậu."""
+
+    ZONE_KP: float = 0.14866
+    ZONE_KI: float = 0.01545
+    ZONE_SHIFT_K: float = 0.55996
+    ZONE_MARGIN_K: float = 0.47032
+    SUPPLY_QUANTILE: float = 0.39785
+    WATER_REHEAT_GAIN: float = 2.06134
+    WATER_MAX_WEIGHT: float = 0.86149
+    COOL_HOLD_STEPS: int = 113
+
+    @property
+    def name(self) -> str:
+        return "tv3_zpi_cmaes"
