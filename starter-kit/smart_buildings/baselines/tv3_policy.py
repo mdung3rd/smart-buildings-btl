@@ -229,7 +229,11 @@ class TV3ZonePI(TV3Q50):
             ahu_zone_us: list[float] = []
             for vav_id, obs_idx, action_indices in ctrl["zones"]:
                 temp = self._denormalize_zone_temp(float(obs[obs_idx]))
-                lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                if hour >= self.morning_start_hour:
+                    lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                else:
+                    # Giai đoạn khởi động trước: luôn kéo về comfort_temp_window (cảm biến lúc này vẫn ở dải eco)
+                    lo, hi = low_temp, high_temp
                 target = 0.5 * (lo + hi)
                 err = target - temp  # > 0: cần sưởi, < 0: cần làm mát
 
@@ -430,7 +434,11 @@ class TV3ZonePIv2(TV3ZonePI):
             ahu_zone_us: list[float] = []
             for vav_id, obs_idx, action_indices in ctrl["zones"]:
                 temp = self._denormalize_zone_temp(float(obs[obs_idx]))
-                lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                if hour >= self.morning_start_hour:
+                    lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                else:
+                    # Giai đoạn khởi động trước: luôn kéo về comfort_temp_window (cảm biến lúc này vẫn ở dải eco)
+                    lo, hi = low_temp, high_temp
                 mid = 0.5 * (lo + hi)
                 ema = self._zone_u_ema.get(vav_id, 0.0)
                 shift = -self.ZONE_SHIFT_K * float(np.clip(ema, -1.0, 1.0))
@@ -511,3 +519,182 @@ class TV3ZonePICMAES(TV3ZonePIv2):
     @property
     def name(self) -> str:
         return "tv3_zpi_cmaes"
+
+
+class TV3ZonePIv3(TV3ZonePICMAES):
+    """Bước 7: Khắc phục 3 điểm nghẽn từ log của tv3_zpi_cmaes:
+
+    1. Bật USE_SENSOR_BAND = True để bám đúng dải tiện nghi cảm biến của từng vùng.
+    2. Hạ mạnh ngưỡng sưởi nhà trống ban đêm (NIGHT_HEAT_SETBACK_K) và cuối tuần
+       (WEEKEND_HEAT_SETBACK_K) để cắt tiêu hao UNOCC, kết hợp khởi động sớm PRECOND_HOURS = 2.
+    3. Tăng áp suất quạt có điều kiện khi có vùng lệch sâu ngoài dải tiện nghi (đủ lưu lượng
+       gió qua cuộn reheat cho tòa lớn mùa đông), bình thường vẫn giữ mức thấp WORK_PRESSURE_NORM.
+    """
+
+    USE_SENSOR_BAND: bool = True
+    PRECOND_HOURS: int = 2
+    NIGHT_HEAT_SETBACK_K: float = 8.0
+    WEEKEND_HEAT_SETBACK_K: float = 15.0
+    PRESSURE_BOOST_DEADBAND_K: float = 0.5
+    PRESSURE_BOOST_GAIN: float = 0.25
+    PRESSURE_BOOST_MAX: float = 0.2
+
+    @property
+    def name(self) -> str:
+        return "tv3_zpi3"
+
+    def get_action(self, obs: np.ndarray) -> dict[str, Any]:
+        hour, day = self._get_hour_and_day(obs)
+        is_weekday = day < 5
+        start_h = max(0, self.morning_start_hour - self.PRECOND_HOURS)
+        is_active_work = is_weekday and (start_h <= hour < self.evening_start_hour)
+
+        if not is_active_work:
+            for vav_id in self._zone_int:
+                self._zone_int[vav_id] *= self.NIGHT_INT_DECAY
+
+            orig_eco = self.eco_temp_window
+            orig_use_sensor = self.USE_SENSOR_BAND
+            setback = self.NIGHT_HEAT_SETBACK_K if is_weekday else self.WEEKEND_HEAT_SETBACK_K
+            if setback > 0.0:
+                self.eco_temp_window = (orig_eco[0] - setback, orig_eco[1])
+                self.USE_SENSOR_BAND = False
+            try:
+                action = TV3Q50.get_action(self, obs)
+            finally:
+                self.eco_temp_window = orig_eco
+                self.USE_SENSOR_BAND = orig_use_sensor
+
+            if self.COOL_HOLD_STEPS > 0:
+                cont = action["continuous_action"]
+                disc = action["discrete_action"]
+                for i, ctrl in enumerate(self.ahu_controllers):
+                    if not ctrl["zone_obs_indices"]:
+                        continue
+                    r_idx = ctrl["run_discrete_idx"]
+                    t_idx = ctrl["temp_idx"]
+                    p_idx = ctrl["pressure_idx"]
+                    rc_idx = ctrl.get("recirc_idx")
+                    is_on = int(disc[r_idx]) == 1
+                    u_cmd = float(cont[t_idx])
+                    if is_on and u_cmd < 0.0:
+                        p_val = float(cont[p_idx]) if p_idx is not None else -1.0
+                        rc_val = float(cont[rc_idx]) if rc_idx is not None else 1.0
+                        self._cool_hold_cmd[i] = (u_cmd, p_val, rc_val)
+                        self._cool_hold_rem[i] = self.COOL_HOLD_STEPS
+                    elif is_on and u_cmd >= 0.0:
+                        self._cool_hold_rem[i] = 0
+                    elif self._cool_hold_rem.get(i, 0) > 0 and i in self._cool_hold_cmd:
+                        u_h, p_h, rc_h = self._cool_hold_cmd[i]
+                        disc[r_idx] = 1
+                        cont[t_idx] = np.float32(u_h)
+                        if p_idx is not None:
+                            cont[p_idx] = np.float32(p_h)
+                        if rc_idx is not None:
+                            cont[rc_idx] = np.float32(rc_h)
+                        self._cool_hold_rem[i] -= 1
+            return action
+
+        self._cool_hold_rem.clear()
+        low_temp, high_temp = self.comfort_temp_window
+        continuous = np.zeros(self.n_continuous, dtype=np.float32)
+        discrete = np.zeros(self.n_discrete, dtype=np.int32)
+        for idx in self.recirculation_indices:
+            continuous[idx] = 1.0
+
+        alpha = 1.0 / max(1, self.ZONE_EMA_STEPS)
+        all_zone_us: list[float] = []
+
+        for ctrl in self.ahu_controllers:
+            if not ctrl["zones"]:
+                continue
+
+            ahu_zone_us: list[float] = []
+            max_band_excursion = 0.0
+
+            for vav_id, obs_idx, action_indices in ctrl["zones"]:
+                temp = self._denormalize_zone_temp(float(obs[obs_idx]))
+                if hour >= self.morning_start_hour:
+                    lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                else:
+                    # Giai đoạn khởi động trước: luôn kéo về comfort_temp_window (cảm biến lúc này vẫn ở dải eco)
+                    lo, hi = low_temp, high_temp
+                # Đo mức lệch thực sự ra ngoài dải tiện nghi [lo, hi]
+                excursion = abs(self._deadband_error(temp, lo, hi))
+                if excursion > max_band_excursion:
+                    max_band_excursion = excursion
+
+                mid = 0.5 * (lo + hi)
+                ema = self._zone_u_ema.get(vav_id, 0.0)
+                shift = -self.ZONE_SHIFT_K * float(np.clip(ema, -1.0, 1.0))
+                lo_lim = min(mid, lo + self.ZONE_MARGIN_K)
+                hi_lim = max(mid, hi - self.ZONE_MARGIN_K)
+                target = float(np.clip(mid + shift, lo_lim, hi_lim))
+
+                err = target - temp
+                integ = self._zone_int.get(vav_id, 0.0)
+                u_raw = self.ZONE_KP * err + self.ZONE_KI * integ
+                u = float(np.clip(u_raw, -1.0, 1.0))
+
+                if not ((u_raw >= 1.0 and err > 0.0) or (u_raw <= -1.0 and err < 0.0)):
+                    integ = float(
+                        np.clip(integ + err, -self.ZONE_INT_LIMIT, self.ZONE_INT_LIMIT)
+                    )
+                self._zone_int[vav_id] = integ
+                self._zone_u_ema[vav_id] = (1.0 - alpha) * ema + alpha * u
+
+                if action_indices:
+                    damper_idx = action_indices.get("supply_air_damper_percentage_command")
+                    if damper_idx is not None:
+                        continuous[damper_idx] = np.float32(2.0 * abs(u) - 1.0)
+                    reheat_idx = action_indices.get("reheat_valve_percentage_command")
+                    if reheat_idx is not None:
+                        continuous[reheat_idx] = np.float32(2.0 * max(0.0, u) - 1.0)
+
+                ahu_zone_us.append(u)
+                all_zone_us.append(u)
+
+            u_ahu = float(np.quantile(ahu_zone_us, self.SUPPLY_QUANTILE))
+            continuous[ctrl["temp_idx"]] = np.float32(np.clip(u_ahu, -1.0, 1.0))
+
+            # Áp suất quạt: giữ mức thấp khi ổn định, chỉ tăng khi có vùng lệch sâu ngoài dải
+            p_cmd = self.WORK_PRESSURE_NORM
+            if max_band_excursion > self.PRESSURE_BOOST_DEADBAND_K:
+                boost = self.PRESSURE_BOOST_GAIN * (
+                    max_band_excursion - self.PRESSURE_BOOST_DEADBAND_K
+                )
+                p_cmd = float(
+                    np.clip(self.WORK_PRESSURE_NORM + boost, -1.0, self.PRESSURE_BOOST_MAX)
+                )
+
+            if ctrl["pressure_idx"] is not None:
+                continuous[ctrl["pressure_idx"]] = np.float32(p_cmd)
+            if ctrl.get("recirc_idx") is not None:
+                continuous[ctrl["recirc_idx"]] = np.float32(
+                    self._econ_recirc(obs, ctrl, u_ahu, low_temp, p_cmd)
+                )
+            discrete[ctrl["run_discrete_idx"]] = 1
+
+        reheat_demands = [max(0.0, u) for u in all_zone_us]
+        max_rh = max(reheat_demands) if reheat_demands else 0.0
+        mean_rh = float(np.mean(reheat_demands)) if reheat_demands else 0.0
+        any_heat = max_rh > 0.01
+
+        if self.water_temp_idx is not None:
+            if any_heat:
+                frac = float(
+                    np.clip(
+                        max(self.WATER_REHEAT_GAIN * mean_rh, self.WATER_MAX_WEIGHT * max_rh),
+                        0.0,
+                        1.0,
+                    )
+                )
+                continuous[self.water_temp_idx] = np.float32(2.0 * frac - 1.0)
+            else:
+                continuous[self.water_temp_idx] = np.float32(-1.0)
+        if self.water_pressure_idx is not None:
+            continuous[self.water_pressure_idx] = np.float32(1.0 if any_heat else -1.0)
+        if 0 <= self.water_discrete_idx < self.n_discrete:
+            discrete[self.water_discrete_idx] = 1 if any_heat else 0
+
+        return {"continuous_action": continuous, "discrete_action": discrete}
