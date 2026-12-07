@@ -72,9 +72,15 @@ def _build_zone_pi_class():
 
         @property
         def name(self) -> str:
-            return "zone_pi"
+            return "zone_pi_off" if self.off_hours_shutdown else "zone_pi"
 
-        def __init__(self, building_meta_data: Mapping[str, Any], action_spec: Any) -> None:
+        def __init__(
+            self,
+            building_meta_data: Mapping[str, Any],
+            action_spec: Any,
+            off_hours_shutdown: bool = False,
+        ) -> None:
+            self.off_hours_shutdown = bool(off_hours_shutdown)
             super().__init__(building_meta_data, action_spec)
             stats = self.observation_normalization_metadata.get("outside_air_temperature_sensor", {})
             self._oat_mean = float(stats.get("sample_mean", 0.0))
@@ -83,12 +89,13 @@ def _build_zone_pi_class():
             self.reset()
 
         def reset(self) -> None:
-            """Reset integral, EMA, and cooling-hold states between episodes."""
+            """Reset integral, EMA, target offsets, and cooling-hold states between episodes."""
             super().reset()
             self._water_integral = 0.0
             self._zone_integral: dict[str, float] = {}
             self._zone_u: dict[str, float] = {}
             self._u_ema: dict[str, float] = {}
+            self._zone_target_offsets: dict[str, float] = {}
             self._oat_ema: float | None = None
             self._on_steps = [0] * self.n_ahu
             self._last_on: list[np.ndarray | None] = [None] * self.n_ahu
@@ -97,6 +104,12 @@ def _build_zone_pi_class():
             self._mild_shift_k = 0.0
             self._max_heat = 0.0
             self._cur_vav: str | None = None
+
+        def set_zone_target_offsets(self, vav_ids: list[str], offsets_k: np.ndarray) -> None:
+            self._zone_target_offsets = {v: float(o) for v, o in zip(vav_ids, offsets_k)}
+
+        def clear_zone_target_offsets(self) -> None:
+            self._zone_target_offsets = {}
 
         def _oat_kelvin(self, raw_val: float) -> float:
             val = float(raw_val)
@@ -136,7 +149,11 @@ def _build_zone_pi_class():
             if ema is not None:
                 frac = float(np.clip(ema / self.ZONE_SHIFT_FULL_U, -1.0, 1.0))
                 target += min(self.ZONE_SHIFT_K, 0.4 * (hi - lo)) * frac
-            return float(np.clip(target, lo + 0.3, hi - 0.3))
+            base_target = float(np.clip(target, lo + 0.3, hi - 0.3))
+            offset = self._zone_target_offsets.get(self._cur_vav, 0.0) if self._cur_vav is not None else 0.0
+            if offset != 0.0:
+                return float(np.clip(base_target + offset, lo + 0.1, hi - 0.1))
+            return base_target
 
         def _command_zones(self, continuous, zones, obs, low, high) -> None:
             if not self._pi_active:
@@ -183,6 +200,20 @@ def _build_zone_pi_class():
             self._zone_u = {}
 
             action = super().get_action(obs)
+            if self.off_hours_shutdown and not self._pi_active:
+                cont = np.full(self.n_continuous, -1.0, dtype=np.float32)
+                for idx in self.recirculation_indices:
+                    cont[idx] = 1.0
+                disc = np.zeros(self.n_discrete, dtype=np.int32)
+                self._on_steps = [0] * self.n_ahu
+                self._last_on = [None] * self.n_ahu
+                self._zone_target_offsets = {}
+                action = {"continuous_action": cont, "discrete_action": disc}
+                for k, dt in (("continuous_action", np.float32), ("discrete_action", np.int32)):
+                    sp = self.action_spec[k]
+                    action[k] = np.clip(action[k], sp.low, sp.high).astype(dt)
+                return action
+
             cont, disc = action["continuous_action"], action["discrete_action"]
             forced: list[int] = []
 
@@ -236,9 +267,11 @@ def _build_zone_pi_class():
 
 
 def create_base_policy(base_mode: str, building_meta_data: Mapping[str, Any], action_spec: Any):
-    """Instantiate a base controller by mode ('zone_pi' or 'pid_water')."""
+    """Instantiate a base controller by mode ('zone_pi_off', 'zone_pi', or 'pid_water')."""
+    if base_mode == "zone_pi_off":
+        return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=True)
     if base_mode == "zone_pi":
-        return _build_zone_pi_class()(building_meta_data, action_spec)
+        return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=False)
     if base_mode == "pid_water":
         return _import_pid_water()(building_meta_data, action_spec)
     raise ValueError(f"Unsupported base_mode: {base_mode}")
@@ -559,6 +592,8 @@ class TV2LearnedPolicy:
         resolved = Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
         self.has_weights, self.base_mode, self.res_scale_cont = False, "none", 0.25
         self.use_base_action_feats = False
+        self.target_scale_k = 0.0
+        self._zone_vav_ids = [z["vav_id"] for z in self.extractor.zone_entries]
         self.base_policy: Any = None
         self.zone_mlp = self.ahu_mlp = self.plant_mlp = None
 
@@ -574,6 +609,8 @@ class TV2LearnedPolicy:
                 self.res_scale_cont = float(np.asarray(data["res_scale_cont"]).item())
             if "use_base_action_feats" in data.files:
                 self.use_base_action_feats = bool(int(np.asarray(data["use_base_action_feats"]).item()))
+            if "target_scale_k" in data.files:
+                self.target_scale_k = float(np.asarray(data["target_scale_k"]).item())
             if self.base_mode != "none":
                 self.base_policy = create_base_policy(self.base_mode, building_meta_data, action_spec)
         else:
@@ -587,8 +624,10 @@ class TV2LearnedPolicy:
     def _predict_ml(self, feats: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         assert self.zone_mlp and self.ahu_mlp and self.plant_mlp
         zf, af, pf = feats["zone_features"], feats["ahu_features"], feats["plant_features"]
-        yz = self.zone_mlp.forward(zf) if len(zf) > 0 else np.zeros((0, 2), np.float32)
-        ya = self.ahu_mlp.forward(af) if len(af) > 0 else np.zeros((0, 3), np.float32)
+        z_out = self.zone_mlp.layers[-1][1].shape[0]
+        a_out = self.ahu_mlp.layers[-1][1].shape[0]
+        yz = self.zone_mlp.forward(zf) if len(zf) > 0 else np.zeros((0, z_out), np.float32)
+        ya = self.ahu_mlp.forward(af) if len(af) > 0 else np.zeros((0, a_out), np.float32)
         return yz, ya, self.plant_mlp.forward(pf)
 
     def _predict_fallback(self, feats: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -620,16 +659,25 @@ class TV2LearnedPolicy:
                     else feats
                 )
                 raw_z, raw_a, raw_p = self._predict_ml(ml_feats)
+                res_z = np.tanh(raw_z[:, :2]) if len(raw_z) > 0 else raw_z
+                res_a = np.tanh(raw_a) if len(raw_a) > 0 else raw_a
                 cont, disc = self.extractor.apply_residual_to_base(
-                    base_action,
-                    np.tanh(raw_z) if len(raw_z) > 0 else raw_z,
-                    np.tanh(raw_a) if len(raw_a) > 0 else raw_a,
-                    np.tanh(raw_p),
-                    res_scale_cont=self.res_scale_cont,
+                    base_action, res_z, res_a, np.tanh(raw_p), res_scale_cont=self.res_scale_cont,
                 )
+                if (
+                    self.target_scale_k > 0.0
+                    and len(raw_z) > 0
+                    and raw_z.shape[1] >= 3
+                    and hasattr(self.base_policy, "set_zone_target_offsets")
+                ):
+                    self.base_policy.set_zone_target_offsets(
+                        self._zone_vav_ids, np.tanh(raw_z[:, 2]) * self.target_scale_k
+                    )
             else:
                 cont = np.asarray(base_action["continuous_action"], dtype=np.float32).copy()
                 disc = np.asarray(base_action["discrete_action"], dtype=np.int32).copy()
+                if hasattr(self.base_policy, "clear_zone_target_offsets"):
+                    self.base_policy.clear_zone_target_offsets()
         else:
             yz, ya, yp = self._predict_ml(feats) if self.has_weights else self._predict_fallback(feats)
             cont = np.full(self.n_continuous, -1.0, dtype=np.float32)

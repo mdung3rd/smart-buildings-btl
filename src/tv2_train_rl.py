@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""Simple Residual PPO v2 trainer over ZonePIBasePolicy with held-out validation.
+"""Simple Residual PPO v3 trainer over ZonePI + off-hours shutdown & zone-target control.
 
-Upgrades over RL v1:
-1. Feeds baseline actions (``base_action``) into Zone/AHU/Plant MLPs (13/17/13 dims).
-2. Evaluates deterministically on held-out building (default: ``building_train_8``)
-   against the raw base controller and only saves ``_best.npz`` when RL beats it.
-3. Uses tighter residual scale (0.25), calmer exploration (log_std=-2.0), and
-   leaves off-hours/weekend night setback strictly to the base rule.
+Upgrades over RL v2:
+1. Default base ``zone_pi_off`` cleanly shuts off AHUs/pumps outside work/prestart hours.
+2. Zone actor outputs 3 continuous signals: [damper, reheat, zone_target_delta_K],
+   allowing RL to nudge each room's PI setpoint (+-1 K) instead of fighting the loop.
+3. Adds ``--init-weights`` for warm-starting / continual training across Kaggle runs.
 
 Example usage:
     # Fast smoke test (~25s on Kaggle)
     python src/tv2_train_rl.py --num-envs 2 --episode-steps 40 --rollout-steps 20 --total-steps 80 --eval-every 1
 
-    # Full Kaggle RL v2 training run
+    # Full Kaggle RL v3 training run (optionally warm-start from RL v2 weights)
     python /kaggle/input/datasets/hieudohuy/tv2-smart-buildings-src/tv2_train_rl.py \
         --num-envs 4 --episode-steps 2016 --rollout-steps 512 --total-steps 500000
 """
@@ -93,28 +92,45 @@ def _is_kaggle() -> bool:
 
 
 class ResidualActorCritic(nn.Module):
-    """3-level continuous Residual Actor (Zone, AHU, Plant) + Critic."""
+    """3-level continuous Residual Actor (Zone+target, AHU, Plant) + Critic."""
 
-    def __init__(self, hidden_dim: int = 64, res_scale: float = 0.25) -> None:
+    def __init__(
+        self,
+        hidden_dim: int = 64,
+        res_scale: float = 0.25,
+        target_scale_k: float = 1.0,
+    ) -> None:
         super().__init__()
         self.res_scale = float(res_scale)
+        self.target_scale_k = float(target_scale_k)
         z_dim = len(ZONE_FEATURE_NAMES) + 2
         a_dim = len(AHU_FEATURE_NAMES) + 3
         p_dim = len(PLANT_FEATURE_NAMES) + 2
-        self.zone_actor = SimpleMLP(z_dim, 2, hidden_dim=hidden_dim)
+        self.zone_actor = SimpleMLP(z_dim, 3, hidden_dim=hidden_dim)
         self.ahu_actor = SimpleMLP(a_dim, 3, hidden_dim=hidden_dim)
         self.plant_actor = SimpleMLP(p_dim, 2, hidden_dim=hidden_dim)
         for mlp in (self.zone_actor, self.ahu_actor, self.plant_actor):
             nn.init.orthogonal_(mlp.fc2.weight, gain=1e-3)
             nn.init.zeros_(mlp.fc2.bias)
 
-        self.zone_log_std = nn.Parameter(torch.full((2,), -2.0))
+        self.register_buffer(
+            "zone_scale",
+            torch.tensor([self.res_scale, self.res_scale, self.target_scale_k], dtype=torch.float32),
+        )
+        self.zone_log_std = nn.Parameter(torch.tensor([-2.0, -2.0, -1.5], dtype=torch.float32))
         self.ahu_log_std = nn.Parameter(torch.full((3,), -2.0))
         self.plant_log_std = nn.Parameter(torch.full((2,), -2.0))
         self.critic = SimpleMLP(p_dim + a_dim, 1, hidden_dim=hidden_dim)
 
-    def dist(self, mlp: SimpleMLP, log_std: torch.Tensor, x: torch.Tensor) -> Normal:
-        return Normal(torch.tanh(mlp(x)) * self.res_scale, torch.exp(log_std.clamp(-3.5, 0.0)))
+    def dist(
+        self,
+        mlp: SimpleMLP,
+        log_std: torch.Tensor,
+        x: torch.Tensor,
+        scale: torch.Tensor | float | None = None,
+    ) -> Normal:
+        sc = self.res_scale if scale is None else scale
+        return Normal(torch.tanh(mlp(x)) * sc, torch.exp(log_std.clamp(-3.5, 0.0)))
 
     def value(self, pf: torch.Tensor, am: torch.Tensor) -> torch.Tensor:
         return self.critic(torch.cat([pf, am], dim=-1)).squeeze(-1)
@@ -127,17 +143,17 @@ class ResidualActorCritic(nn.Module):
         am = af.mean(dim=0, keepdim=True) if len(af) > 0 else torch.zeros((1, len(AHU_FEATURE_NAMES) + 3), device=device)
         val = float(self.value(pf, am).item())
 
-        def sample_level(mlp, log_std, x, mask_np):
+        def sample_level(mlp, log_std, x, mask_np, scale):
             if len(x) == 0:
                 return np.zeros((0, log_std.numel()), np.float32), 0.0
-            d = self.dist(mlp, log_std, x)
+            d = self.dist(mlp, log_std, x, scale=scale)
             a = d.sample()
             m = torch.from_numpy(mask_np).to(device)
             lp = float((d.log_prob(a).mean(-1) * m).sum() / m.sum().clamp(min=1.0))
             return a.cpu().numpy().astype(np.float32), lp
 
-        za, z_lp = sample_level(self.zone_actor, self.zone_log_std, zf, s["z_mask"])
-        aa, a_lp = sample_level(self.ahu_actor, self.ahu_log_std, af, s["a_mask"])
+        za, z_lp = sample_level(self.zone_actor, self.zone_log_std, zf, s["z_mask"], self.zone_scale)
+        aa, a_lp = sample_level(self.ahu_actor, self.ahu_log_std, af, s["a_mask"], self.res_scale)
         pd = self.dist(self.plant_actor, self.plant_log_std, pf)
         pa = pd.sample().squeeze(0)
         p_lp = float(pd.log_prob(pa.unsqueeze(0)).mean().item()) if s["p_mask"] > 0.5 else 0.0
@@ -150,10 +166,21 @@ class ResidualActorCritic(nn.Module):
 class _Runner:
     """Single-worker building simulator wrapper cycling across scenarios."""
 
-    def __init__(self, config_dirs: list[Path], ep_steps: int, base_mode: str, seed: int) -> None:
-        self.config_dirs, self.ep_steps, self.base_mode = config_dirs, ep_steps, base_mode
+    def __init__(
+        self,
+        config_dirs: list[Path],
+        ep_steps: int,
+        base_mode: str,
+        target_scale_k: float,
+        seed: int,
+    ) -> None:
+        self.config_dirs = config_dirs
+        self.ep_steps = ep_steps
+        self.base_mode = base_mode
+        self.target_scale_k = float(target_scale_k)
         self.rng = np.random.default_rng(seed)
         self.env = self.spec = self.base = self.ext = self.obs = self.base_act = None
+        self.zone_vav_ids: list[str] = []
         self.last_pi_active = True
         self.steps = 0
         self.ep_ret = 0.0
@@ -190,16 +217,22 @@ class _Runner:
         self.spec = self.env.action_spec()
         self.base = create_base_policy(self.base_mode, meta, self.spec)
         self.ext = BuildingFeatureExtractor(meta)
+        self.zone_vav_ids = [z["vav_id"] for z in self.ext.zone_entries]
         self.obs, _ = self.env.reset()
         self.steps, self.ep_ret = 0, 0.0
         return self._pack(self.obs)
 
     def step(self, act: dict[str, Any]) -> tuple[dict[str, np.ndarray], float, bool, float | None]:
         if self.last_pi_active:
-            cont, disc = self.ext.apply_residual_to_base(self.base_act, act["z_act"], act["a_act"], act["p_act"], res_scale_cont=1.0)
+            za = act["z_act"]
+            cont, disc = self.ext.apply_residual_to_base(self.base_act, za[:, :2], act["a_act"], act["p_act"], res_scale_cont=1.0)
+            if self.target_scale_k > 0.0 and len(za) > 0 and za.shape[1] >= 3 and hasattr(self.base, "set_zone_target_offsets"):
+                self.base.set_zone_target_offsets(self.zone_vav_ids, np.clip(za[:, 2], -self.target_scale_k, self.target_scale_k))
         else:
             cont = np.asarray(self.base_act["continuous_action"], np.float32)
             disc = np.asarray(self.base_act["discrete_action"], np.int32)
+            if hasattr(self.base, "clear_zone_target_offsets"):
+                self.base.clear_zone_target_offsets()
         obs, r, term, trunc, _ = self.env.step(validate_action({"continuous_action": cont, "discrete_action": disc}, self.spec))
         self.obs = obs
         self.steps += 1
@@ -209,8 +242,8 @@ class _Runner:
         return (self.reset() if done else self._pack(obs)), float(r), done, score
 
 
-def _worker(conn: Any, cfg_dirs: list[Path], ep_steps: int, mode: str, seed: int) -> None:
-    r = _Runner(cfg_dirs, ep_steps, mode, seed)
+def _worker(conn: Any, cfg_dirs: list[Path], ep_steps: int, mode: str, target_scale_k: float, seed: int) -> None:
+    r = _Runner(cfg_dirs, ep_steps, mode, target_scale_k, seed)
     while (msg := conn.recv())[0] != "close":
         conn.send(r.reset() if msg[0] == "reset" else r.step(msg[1]))
     conn.close()
@@ -219,14 +252,14 @@ def _worker(conn: Any, cfg_dirs: list[Path], ep_steps: int, mode: str, seed: int
 class _VecEnv:
     """Runs 1 local env or N forked/spawned worker processes."""
 
-    def __init__(self, cfg_dirs: list[Path], n: int, ep_steps: int, mode: str, seed: int) -> None:
-        self.local = _Runner(cfg_dirs, ep_steps, mode, seed) if n == 1 else None
+    def __init__(self, cfg_dirs: list[Path], n: int, ep_steps: int, mode: str, target_scale_k: float, seed: int) -> None:
+        self.local = _Runner(cfg_dirs, ep_steps, mode, target_scale_k, seed) if n == 1 else None
         self.conns, self.procs = [], []
         if n > 1:
             ctx = mp.get_context("spawn" if os.name == "nt" else "fork")
             for i in range(n):
                 p_c, c_c = ctx.Pipe()
-                p = ctx.Process(target=_worker, args=(c_c, cfg_dirs, ep_steps, mode, seed + i * 101), daemon=True)
+                p = ctx.Process(target=_worker, args=(c_c, cfg_dirs, ep_steps, mode, target_scale_k, seed + i * 101), daemon=True)
                 p.start()
                 c_c.close()
                 self.conns.append(p_c)
@@ -261,7 +294,7 @@ def _ppo_loss(new_lp: torch.Tensor, old_lp: torch.Tensor, adv: torch.Tensor, cli
     return -torch.min(ratio * adv, torch.clamp(ratio, 1.0 - clip_eps, 1.0 + clip_eps) * adv).mean()
 
 
-def _var_level_loss(agent, actor, log_std, buf, mb_idx, f_key, a_key, m_key, lp_key, mb_adv, clip_eps, dev):
+def _var_level_loss(agent, actor, log_std, scale, buf, mb_idx, f_key, a_key, m_key, lp_key, mb_adv, clip_eps, dev):
     xs, acts, ms, sidx, cnts = [], [], [], [], []
     for li, bi in enumerate(mb_idx):
         x = buf[bi][f_key]
@@ -276,7 +309,7 @@ def _var_level_loss(agent, actor, log_std, buf, mb_idx, f_key, a_key, m_key, lp_
         return z, z
     xt, at = torch.from_numpy(np.concatenate(xs)).to(dev), torch.from_numpy(np.concatenate(acts)).to(dev)
     mt, st = torch.from_numpy(np.concatenate(ms)).to(dev), torch.from_numpy(np.concatenate(sidx)).to(dev)
-    dist = agent.dist(actor, log_std, xt)
+    dist = agent.dist(actor, log_std, xt, scale=scale)
     per_row = dist.log_prob(at).mean(-1) * mt
     sum_lp = torch.zeros(len(mb_idx), device=dev).scatter_add_(0, st, per_row)
     sum_m = torch.zeros(len(mb_idx), device=dev).scatter_add_(0, st, mt)
@@ -320,8 +353,8 @@ def ppo_update(agent: ResidualActorCritic, opt: torch.optim.Optimizer, buf: list
             p_act = mb_pm > 0.5
             ent_p = pd.entropy()[p_act].mean() if p_act.any() else torch.tensor(0.0, device=dev)
             v_loss = 0.5 * ((agent.value(mb_pf, mb_am) - mb_ret) ** 2).mean()
-            loss_z, ent_z = _var_level_loss(agent, agent.zone_actor, agent.zone_log_std, buf, mb, "zone_f", "z_act", "z_mask", "z_logp", mb_adv, args.clip_eps, dev)
-            loss_a, ent_a = _var_level_loss(agent, agent.ahu_actor, agent.ahu_log_std, buf, mb, "ahu_f", "a_act", "a_mask", "a_logp", mb_adv, args.clip_eps, dev)
+            loss_z, ent_z = _var_level_loss(agent, agent.zone_actor, agent.zone_log_std, agent.zone_scale, buf, mb, "zone_f", "z_act", "z_mask", "z_logp", mb_adv, args.clip_eps, dev)
+            loss_a, ent_a = _var_level_loss(agent, agent.ahu_actor, agent.ahu_log_std, agent.res_scale, buf, mb, "ahu_f", "a_act", "a_mask", "a_logp", mb_adv, args.clip_eps, dev)
 
             pol_loss = loss_z + loss_a + loss_p
             loss = pol_loss + args.vf_coef * v_loss - args.ent_coef * (ent_z + ent_a + ent_p)
@@ -384,6 +417,7 @@ def save_rl_weights(agent: ResidualActorCritic, base_mode: str, path: Path) -> N
     payload: dict[str, Any] = {
         "base_mode": np.array(base_mode),
         "res_scale_cont": np.array(agent.res_scale, np.float32),
+        "target_scale_k": np.array(agent.target_scale_k, np.float32),
         "use_base_action_feats": np.array(1, np.int32),
     }
     specs = (
@@ -407,15 +441,36 @@ def save_rl_weights(agent: ResidualActorCritic, base_mode: str, path: Path) -> N
     np.savez_compressed(path, **payload)
 
 
+def load_actor_weights(agent: ResidualActorCritic, weights_path: Path) -> None:
+    """Warm-start RL actors from an existing .npz checkpoint (supports 2->3 zone out)."""
+    data = np.load(weights_path)
+    dev = next(agent.parameters()).device
+    for prefix, mlp in (("zone", agent.zone_actor), ("ahu", agent.ahu_actor), ("plant", agent.plant_actor)):
+        w0 = torch.from_numpy(data[f"{prefix}_W0"].T.astype(np.float32)).to(dev)
+        if w0.shape != mlp.fc0.weight.shape:
+            raise ValueError(f"Checkpoint {prefix}_W0 shape {tuple(w0.shape)} != {tuple(mlp.fc0.weight.shape)}")
+        with torch.no_grad():
+            mlp.fc0.weight.copy_(w0)
+            mlp.fc0.bias.copy_(torch.from_numpy(data[f"{prefix}_b0"].astype(np.float32)).to(dev))
+            mlp.fc1.weight.copy_(torch.from_numpy(data[f"{prefix}_W1"].T.astype(np.float32)).to(dev))
+            mlp.fc1.bias.copy_(torch.from_numpy(data[f"{prefix}_b1"].astype(np.float32)).to(dev))
+            w2 = torch.from_numpy(data[f"{prefix}_W2"].T.astype(np.float32)).to(dev)
+            b2 = torch.from_numpy(data[f"{prefix}_b2"].astype(np.float32)).to(dev)
+            n_copy = min(w2.shape[0], mlp.fc2.weight.shape[0])
+            mlp.fc2.weight[:n_copy].copy_(w2[:n_copy])
+            mlp.fc2.bias[:n_copy].copy_(b2[:n_copy])
+
+
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description="Train compact TV2 Residual PPO v2.")
+    p = argparse.ArgumentParser(description="Train compact TV2 Residual PPO v3.")
     p.add_argument("--scenarios-dir", type=Path, default=_default_scenarios_dir())
     p.add_argument("--buildings", nargs="+", default=None)
     p.add_argument("--weathers", nargs="+", default=None)
     p.add_argument("--val-building", type=str, default="building_train_8")
     p.add_argument("--eval-every", type=int, default=20)
     p.add_argument("--eval-steps", type=int, default=None)
-    p.add_argument("--base-mode", choices=["zone_pi", "pid_water"], default="zone_pi")
+    p.add_argument("--base-mode", choices=["zone_pi_off", "zone_pi", "pid_water"], default="zone_pi_off")
+    p.add_argument("--init-weights", type=Path, default=None)
     p.add_argument("--output", type=Path, default=Path("/kaggle/working/tv2_weights_rl.npz") if _is_kaggle() else SCRIPT_DIR / "tv2_weights_rl.npz")
     p.add_argument("--plot-out", type=Path, default=Path("/kaggle/working/tv2_rl_curves.png") if _is_kaggle() else REPO_ROOT / "docs" / "tv2_rl_curves.png")
     p.add_argument("--num-envs", type=int, default=1)
@@ -433,6 +488,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--ent-coef", type=float, default=0.002)
     p.add_argument("--reward-scale", type=float, default=10.0)
     p.add_argument("--res-scale", type=float, default=0.25)
+    p.add_argument("--target-scale-k", type=float, default=1.0)
     p.add_argument("--seed", type=int, default=42)
     args = p.parse_args(argv)
 
@@ -452,13 +508,18 @@ def main(argv: list[str] | None = None) -> int:
     eval_steps = args.episode_steps if args.eval_steps is None else args.eval_steps
 
     print(
-        f"TV2 Residual PPO v2 | base={args.base_mode} | device={dev} | "
+        f"TV2 Residual PPO v3 | base={args.base_mode} | device={dev} | "
         f"train={len(train_dirs)} val={len(val_dirs)} ({val_name or 'off'}) | "
-        f"envs={args.num_envs} | res_scale={args.res_scale} | total_steps={args.total_steps:,}",
+        f"envs={args.num_envs} | res={args.res_scale} target_k={args.target_scale_k} | steps={args.total_steps:,}",
         flush=True,
     )
 
-    agent = ResidualActorCritic(hidden_dim=args.hidden_dim, res_scale=args.res_scale).to(dev)
+    agent = ResidualActorCritic(
+        hidden_dim=args.hidden_dim, res_scale=args.res_scale, target_scale_k=args.target_scale_k
+    ).to(dev)
+    if args.init_weights is not None:
+        load_actor_weights(agent, args.init_weights)
+        print(f"Warm-started actor weights from {args.init_weights}", flush=True)
     num_updates = max(1, args.total_steps // (args.rollout_steps * args.num_envs))
     opt = torch.optim.Adam(agent.parameters(), lr=args.lr)
     sched = torch.optim.lr_scheduler.LinearLR(opt, start_factor=1.0, end_factor=0.05, total_iters=num_updates)
@@ -473,7 +534,7 @@ def main(argv: list[str] | None = None) -> int:
         detail = " ".join(f"{k.split('/')[-1]}={v:.4f}" for k, v in base_per_sc.items())
         print(f"[Base Held-out] mean={base_val_mean:.5f} max={base_val_max:.5f} | {detail}", flush=True)
 
-    pool = _VecEnv(train_dirs, args.num_envs, args.episode_steps, args.base_mode, args.seed)
+    pool = _VecEnv(train_dirs, args.num_envs, args.episode_steps, args.base_mode, args.target_scale_k, args.seed)
     states = pool.reset()
     min_eps, scores = min(10, len(train_dirs)), deque(maxlen=max(10, len(train_dirs)))
     logs: dict[str, list[float]] = {"upd": [], "score": [], "val_upd": [], "val_score": [], "ploss": [], "vloss": []}
@@ -535,7 +596,7 @@ def main(argv: list[str] | None = None) -> int:
 
         fig, axes = plt.subplots(1, 3, figsize=(13, 3.8))
         if val_dirs and logs["val_upd"]:
-            axes[0].plot(logs["val_upd"], logs["val_score"], "o-", lw=2, label="RL v2 (Held-out)")
+            axes[0].plot(logs["val_upd"], logs["val_score"], "o-", lw=2, label="RL v3 (Held-out)")
             axes[0].axhline(base_val_mean, color="tab:orange", ls="--", lw=1.5, label=f"Base ({base_val_mean:.5f})")
             axes[0].set_title("Held-out Building Score")
             axes[0].legend()
