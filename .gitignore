@@ -236,3 +236,5 @@ data/
 starter-kit/smart_buildings/training_scenarios/building_07*/
 starter-kit/smart_buildings/buildings/building_07*
 docs/PROJECT_HANDOFF.md
+.tokensave/
+
