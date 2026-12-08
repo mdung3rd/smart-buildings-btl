@@ -7,4 +7,6 @@ date,member,notebook,version,runtime_hours,gpu_or_cpu,notes
 2026-12-02,tv3,tv3-evaluate-do-gio,"q50 phan0 (Atlanta, 8640 buoc)",1.44,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"
 2026-12-03,tv3,tv3-evaluate-do-gio,"q50 phan2 (Fairbanks, 8640 buoc)",1.54,cpu,"Kaggle; tong phut cac scenario, thay bang Runtime that cua version neu khac"
 2026-12-07,tv3,tv3_cmaes_kaggle,"CMA-ES 8 gens x 8 cands + 5-scen holdout (2016 buoc)",7.83,cpu,"Kaggle; total_runtime_hours tu tv3_cmaes_best.json"
+2026-12-08,tv3,tv3_cmaes_v3_kaggle,"CMA-ES v2 10-param 6 gens x 10 cands + 6-scen holdout (2016 buoc)",10.02,cpu,"Kaggle; total_runtime_hours=10.019 tu tv3_cmaes_v3_best.json"
+
 

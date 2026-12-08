@@ -698,3 +698,22 @@ class TV3ZonePIv3(TV3ZonePICMAES):
             discrete[self.water_discrete_idx] = 1 if any_heat else 0
 
         return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+class TV3ZonePIv3CMAES(TV3ZonePIv3):
+    """Bước 9 (Tầng 2 vòng 2): TV3ZonePIv3 với 10 tham số tối ưu bằng CMA-ES trên 6 scenario (Dev +5.8% Holdout)."""
+
+    ZONE_KP: float = 0.12377
+    ZONE_KI: float = 0.00847
+    ZONE_SHIFT_K: float = 1.1
+    ZONE_MARGIN_K: float = 0.57278
+    SUPPLY_QUANTILE: float = 0.31873
+    WATER_REHEAT_GAIN: float = 1.2636
+    COOL_HOLD_STEPS: int = 118
+    NIGHT_HEAT_SETBACK_K: float = 5.08286
+    WEEKEND_HEAT_SETBACK_K: float = 18.0
+    PRESSURE_BOOST_GAIN: float = 0.0
+
+    @property
+    def name(self) -> str:
+        return "tv3_zpi3_cmaes"
