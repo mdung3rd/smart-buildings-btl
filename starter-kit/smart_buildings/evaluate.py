@@ -45,7 +45,7 @@ from smart_buildings.baselines.pid import PIDPolicy
 # imported here.
 from smart_buildings.baselines.pid_plus import PIDWaterResetPolicy
 from smart_buildings.baselines.transfer_policy import TransferPolicy
-from smart_buildings.baselines.tv3_policy import TV3Policy, TV3BandOnly, TV3WorstOnly, TV3Reset2, TV3Reset8, TV3Layer1, TV3Layer2, TV3Layer3, TV3Reheat1, TV3Reheat05, TV3Q50, TV3Q75, TV3Q90, TV3Q100, TV3Q25, TV3Q35, TV3ZonePI, TV3ZonePIv2, TV3ZonePICMAES, TV3ZonePIv3, TV3ZonePIv3CMAES
+from smart_buildings.baselines.tv3_policy import TV3Policy, TV3BandOnly, TV3WorstOnly, TV3Reset2, TV3Reset8, TV3Layer1, TV3Layer2, TV3Layer3, TV3Reheat1, TV3Reheat05, TV3Q50, TV3Q75, TV3Q90, TV3Q100, TV3Q25, TV3Q35, TV3ZonePI, TV3ZonePIv2, TV3ZonePICMAES, TV3ZonePIv3, TV3ZonePIv3CMAES, TV3NeuralPI
 from smart_buildings.baselines.tv1_policy import TV1RulesPolicy
 
 # Gin registration imports. These are intentionally kept even if not directly
@@ -118,6 +118,7 @@ POLICY_MAP: dict[str, type[Any]] = {
     "tv3_zpi_cmaes": TV3ZonePICMAES,
     "tv3_zpi3": TV3ZonePIv3,
     "tv3_zpi3_cmaes": TV3ZonePIv3CMAES,
+    "tv3_neural": TV3NeuralPI,
     "tv1_rules": TV1RulesPolicy,
     # Runnable reference, not part of the baseline set.
     "all_off": AllOffPolicy,
