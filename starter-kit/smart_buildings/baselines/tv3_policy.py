@@ -738,14 +738,17 @@ class TV3NeuralPI(TV3ZonePIv3CMAES):
     def name(self) -> str:
         return "tv3_neural"
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
+    def _init_weights(self) -> None:
         w = np.asarray(self.NEURAL_WEIGHTS, dtype=np.float64)
         if w.shape != (self.N_WEIGHTS,):
             raise ValueError(f"Expected {self.N_WEIGHTS} weights, got {w.shape}")
         self._w_ahu = w[:16].reshape(2, 8)
         self._w_water = w[16:22]
         self._w_night = w[22:26]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._init_weights()
 
     def _mean_oat_k(self, obs: np.ndarray) -> float:
         oats = []
@@ -960,3 +963,26 @@ class TV3NeuralPI(TV3ZonePIv3CMAES):
             discrete[self.water_discrete_idx] = 1 if any_heat else 0
 
         return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+class TV3NeuralLite(TV3NeuralPI):
+    """Phiên bản Neural gọn (8 trọng số): chỉ học 2 đầu ra cho mỗi AHU từ 4 đặc trưng cốt lõi
+    [mean_u, max_heat_exc/5, max_cool_exc/5, (oat_k-290)/20], giữ nguyên nước nóng & setback
+    của TV3ZonePIv3CMAES để tránh overfit.
+    """
+
+    N_WEIGHTS: int = 8
+    NEURAL_WEIGHTS: tuple[float, ...] = (0.0,) * 8
+
+    @property
+    def name(self) -> str:
+        return "tv3_neural_lite"
+
+    def _init_weights(self) -> None:
+        w = np.asarray(self.NEURAL_WEIGHTS, dtype=np.float64)
+        if w.shape != (self.N_WEIGHTS,):
+            raise ValueError(f"Expected {self.N_WEIGHTS} weights, got {w.shape}")
+        self._w_ahu = np.zeros((2, 8), dtype=np.float64)
+        self._w_ahu[:, 1:5] = w.reshape(2, 4)
+        self._w_water = np.zeros(6, dtype=np.float64)
+        self._w_night = np.zeros(4, dtype=np.float64)
