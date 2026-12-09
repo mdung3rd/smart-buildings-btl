@@ -986,3 +986,22 @@ class TV3NeuralLite(TV3NeuralPI):
         self._w_ahu[:, 1:5] = w.reshape(2, 4)
         self._w_water = np.zeros(6, dtype=np.float64)
         self._w_night = np.zeros(4, dtype=np.float64)
+
+
+class TV3NeuralLiteBest(TV3NeuralLite):
+    """TV3NeuralLite với 8 trọng số học bằng CMA-ES trên 8 kịch bản Dev (Holdout +0,66%, thắng 5/6)."""
+
+    NEURAL_WEIGHTS: tuple[float, ...] = (
+        -0.08883,
+        0.12062,
+        -0.02871,
+        -0.30237,
+        -0.105,
+        0.14446,
+        -0.0511,
+        -0.03272,
+    )
+
+    @property
+    def name(self) -> str:
+        return "tv3_neural_lite_best"
