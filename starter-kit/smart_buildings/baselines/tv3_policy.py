@@ -1235,3 +1235,283 @@ class TV3NeuralV4(TV3NeuralLiteBest):
             discrete[self.water_discrete_idx] = 1 if any_heat else 0
 
         return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+
+class TV3NeuralV5(TV3NeuralV4):
+    """Bản chốt cuối TV3NeuralV5 trên nền TV3NeuralV4 (0,01309), tích hợp 6 cải tiến
+    vật lý-nhiệt động lực học đã kiểm chứng ablation độc lập (12/13 kịch bản thắng;
+    +9,95% Dev 5 khí hậu và +5,89% trên 8 kịch bản Holdout/tòa lớn/tòa sinh mới):
+
+    1. Tắt hoàn toàn thiết bị ngoài giờ (đêm & cuối tuần khi occupancy = 0).
+    2. Preconditioning bất đối xứng theo thời điểm (chỉ hoãn sưởi buổi sáng theo
+       độ hụt nhiệt max_heat_gap / 5.0 + 0.15h và đặt đích lo + 0.15 K; giữ đủ 2h
+       làm mát sớm buổi sáng ở khí hậu nóng để tận dụng giờ điện rẻ 16c/kWh).
+    3. Cấp gió lạnh sâu (u_ahu = -1.0 -> 285 K) khi làm mát trong thời tiết nóng
+       (oat_k > mean_zone_t) để giảm lưu lượng gió nóng ngoài trời hút vào; và chốt
+       u_ahu = +1.0 khi thuần sưởi để chiller không bao giờ bật nhầm.
+    4. Sửa trần 294 K trong economizer: cho phép gió mát ngoài trời miễn phí trộn
+       xuống thẳng nhiệt độ gió cấp mục tiêu target (bất cứ khi nào inside > target).
+    5. Điều chỉnh áp suất bơm nước nóng theo tải (5–16 bar thay vì ép cứng 20 bar)
+       để giảm điện bơm (tỷ lệ theo dP^1.5) mà không làm thiếu nhiệt cuộn reheat.
+    6. Ôm sát biên tiện nghi miễn phí hơn (ZONE_MARGIN_K = 0.15 K, ZONE_SHIFT_K = 1.45 K).
+    """
+
+    ZONE_MARGIN_K: float = 0.15
+    ZONE_SHIFT_K: float = 1.45
+    HEAT_PRECOND_RATE_K_PER_H: float = 5.0
+    HEAT_PRECOND_BUF_H: float = 0.15
+    WATER_DP_MIN_BAR: float = 5.0
+    WATER_DP_SPAN_BAR: float = 11.0
+
+    @property
+    def name(self) -> str:
+        return "tv3_neural_v5"
+
+    def _get_hour_float(self, obs: np.ndarray) -> float:
+        hod_sin = float(obs[self.hod_sin_index])
+        hod_cos = float(obs[self.hod_cos_index])
+        ang = float(np.arctan2(hod_sin, hod_cos))
+        if ang < 0.0:
+            ang += 2.0 * np.pi
+        return (ang / (2.0 * np.pi)) * 24.0
+
+    def _econ_recirc_v5(
+        self, obs: np.ndarray, ctrl: dict[str, Any], u: float, pressure_norm: float
+    ) -> float:
+        oat_idx = ctrl.get("oat_idx")
+        if oat_idx is None:
+            return 1.0
+        outside = self._denormalize_oat(float(obs[oat_idx]))
+        inside = float(
+            np.mean([self._denormalize_zone_temp(float(obs[j])) for j in ctrl["zone_obs_indices"]])
+        )
+        if not np.isfinite(outside) or outside >= inside:
+            return 1.0
+        pressure_pa = max(
+            (pressure_norm + 1.0) * 0.5 * STATIC_PRESSURE_MAX_PA,
+            MIN_STATIC_PRESSURE_PA,
+        )
+        if (inside - outside) <= pressure_pa * ECON_K_PER_PA:
+            return 1.0
+        target = SUPPLY_AIR_MIN_K + (u + 1.0) * 0.5 * (SUPPLY_AIR_MAX_K - SUPPLY_AIR_MIN_K)
+        if inside <= target:
+            return 1.0
+        f = (inside - target) / (inside - outside)
+        recirc = float(np.clip(1.0 - f, 0.0, 1.0))
+        return float(2.0 * recirc - 1.0)
+
+    def get_action(self, obs: np.ndarray) -> dict[str, Any]:
+        hour, day = self._get_hour_and_day(obs)
+        is_weekday = day < 5
+        start_h = max(0, self.morning_start_hour - self.PRECOND_HOURS)
+        is_work_hour = is_weekday and (self.morning_start_hour <= hour < self.evening_start_hour)
+        is_precond_window = is_weekday and (start_h <= hour < self.morning_start_hour)
+        is_active_work = is_work_hour or is_precond_window
+
+        # 1. Ngoài giờ làm việc (đêm & cuối tuần, occupancy = 0): tắt hoàn toàn HVAC
+        if not is_active_work:
+            for vav_id in self._zone_int:
+                self._zone_int[vav_id] *= self.NIGHT_INT_DECAY
+            continuous = np.full(self.n_continuous, -1.0, dtype=np.float32)
+            discrete = np.zeros(self.n_discrete, dtype=np.int32)
+            for idx in self.recirculation_indices:
+                continuous[idx] = 1.0
+            return {"continuous_action": continuous, "discrete_action": discrete}
+
+        self._cool_hold_rem.clear()
+        low_temp, high_temp = self.comfort_temp_window
+        continuous = np.zeros(self.n_continuous, dtype=np.float32)
+        discrete = np.zeros(self.n_discrete, dtype=np.int32)
+        for idx in self.recirculation_indices:
+            continuous[idx] = 1.0
+
+        alpha = 1.0 / max(1, self.ZONE_EMA_STEPS)
+        all_zone_us: list[float] = []
+        hod_sin = float(obs[self.hod_sin_index])
+        hod_cos = float(obs[self.hod_cos_index])
+        hour_f = self._get_hour_float(obs)
+
+        for ctrl in self.ahu_controllers:
+            if not ctrl["zones"]:
+                continue
+
+            oat_idx = ctrl.get("oat_idx")
+            oat_k = self._denormalize_oat(float(obs[oat_idx])) if oat_idx is not None else 290.0
+            if not np.isfinite(oat_k):
+                oat_k = 290.0
+
+            # 2. Preconditioning bất đối xứng: hoãn sưởi sáng vừa đủ thời gian, giữ làm mát sớm
+            if is_precond_window and oat_k < low_temp:
+                hrs_to_start = self.morning_start_hour - hour_f
+                max_heat_gap = 0.0
+                max_cool_gap = 0.0
+                for _, obs_idx, _ in ctrl["zones"]:
+                    t = self._denormalize_zone_temp(float(obs[obs_idx]))
+                    if low_temp - t > max_heat_gap:
+                        max_heat_gap = low_temp - t
+                    if t - high_temp > max_cool_gap:
+                        max_cool_gap = t - high_temp
+                if max_cool_gap > 0.1:
+                    need_pre = True
+                elif max_heat_gap <= 0.05:
+                    need_pre = False
+                else:
+                    lead_h = min(
+                        float(self.PRECOND_HOURS),
+                        max_heat_gap / self.HEAT_PRECOND_RATE_K_PER_H + self.HEAT_PRECOND_BUF_H,
+                    )
+                    need_pre = hrs_to_start <= lead_h
+
+                if not need_pre:
+                    continuous[ctrl["temp_idx"]] = np.float32(-1.0)
+                    if ctrl["pressure_idx"] is not None:
+                        continuous[ctrl["pressure_idx"]] = np.float32(-1.0)
+                    for vav_id, _, action_indices in ctrl["zones"]:
+                        self._zone_int[vav_id] = (
+                            self._zone_int.get(vav_id, 0.0) * self.NIGHT_INT_DECAY
+                        )
+                        if action_indices:
+                            d_idx = action_indices.get("supply_air_damper_percentage_command")
+                            r_idx = action_indices.get("reheat_valve_percentage_command")
+                            if d_idx is not None:
+                                continuous[d_idx] = np.float32(-1.0)
+                            if r_idx is not None:
+                                continuous[r_idx] = np.float32(-1.0)
+                    continue
+
+            ahu_zone_us: list[float] = []
+            zone_cmds: list[tuple[dict[str, int], float]] = []
+            zone_temps: list[float] = []
+            max_heat_exc = 0.0
+            max_cool_exc = 0.0
+
+            for vav_id, obs_idx, action_indices in ctrl["zones"]:
+                temp = self._denormalize_zone_temp(float(obs[obs_idx]))
+                zone_temps.append(temp)
+                if is_work_hour:
+                    lo, hi = self._zone_band(obs, vav_id, low_temp, high_temp)
+                else:
+                    lo, hi = low_temp, high_temp
+
+                db_err = self._deadband_error(temp, lo, hi)
+                if db_err > max_heat_exc:
+                    max_heat_exc = db_err
+                if -db_err > max_cool_exc:
+                    max_cool_exc = -db_err
+
+                mid = 0.5 * (lo + hi)
+                if is_precond_window and oat_k < low_temp and temp < lo:
+                    target = lo + 0.15
+                else:
+                    ema = self._zone_u_ema.get(vav_id, 0.0)
+                    shift = -self.ZONE_SHIFT_K * float(np.clip(ema, -1.0, 1.0))
+                    lo_lim = min(mid, lo + self.ZONE_MARGIN_K)
+                    hi_lim = max(mid, hi - self.ZONE_MARGIN_K)
+                    target = float(np.clip(mid + shift, lo_lim, hi_lim))
+
+                err = target - temp
+                integ = self._zone_int.get(vav_id, 0.0)
+                u_raw = self.ZONE_KP * err + self.ZONE_KI * integ
+                u = float(np.clip(u_raw, -1.0, 1.0))
+
+                if not ((u_raw >= 1.0 and err > 0.0) or (u_raw <= -1.0 and err < 0.0)):
+                    integ = float(
+                        np.clip(integ + err, -self.ZONE_INT_LIMIT, self.ZONE_INT_LIMIT)
+                    )
+                self._zone_int[vav_id] = integ
+                self._zone_u_ema[vav_id] = (1.0 - alpha) * self._zone_u_ema.get(vav_id, 0.0) + alpha * u
+
+                ahu_zone_us.append(u)
+                all_zone_us.append(u)
+                if action_indices:
+                    zone_cmds.append((action_indices, u))
+
+            mean_zone_t = float(np.mean(zone_temps)) if zone_temps else 295.0
+
+            phi_ahu = np.array(
+                [
+                    1.0,
+                    float(np.clip(np.mean(ahu_zone_us), -1.0, 1.0)),
+                    float(np.clip(max_heat_exc / 5.0, 0.0, 2.0)),
+                    float(np.clip(max_cool_exc / 5.0, 0.0, 2.0)),
+                    float(np.clip((oat_k - 290.0) / 20.0, -2.0, 2.0)),
+                    hod_sin,
+                    hod_cos,
+                    float(np.clip((len(ctrl["zones"]) - 10.0) / 10.0, -1.0, 1.0)),
+                ],
+                dtype=np.float64,
+            )
+            ahu_out = self._w_ahu @ phi_ahu
+            du_ahu = 0.5 * float(np.tanh(ahu_out[0]))
+            u_ahu = float(
+                np.clip(np.quantile(ahu_zone_us, self.SUPPLY_QUANTILE) + du_ahu, -1.0, 1.0)
+            )
+
+            # 3. Gió lạnh sâu 285K khi làm mát trời nóng; khóa +1.0 khi thuần sưởi để tắt chiller
+            if (
+                min(ahu_zone_us) < -0.02
+                and float(np.mean(ahu_zone_us)) < -0.05
+                and oat_k > mean_zone_t
+            ):
+                u_ahu = -1.0
+            elif min(ahu_zone_us) >= -0.01:
+                u_ahu = 1.0
+
+            continuous[ctrl["temp_idx"]] = np.float32(u_ahu)
+
+            # Ghi lệnh VAV có chống xung đột ngược chiều với gió cấp u_ahu
+            for action_indices, u in zone_cmds:
+                damper = abs(u)
+                if (u_ahu < -self.MIXED_AHU_DEADBAND and 0.0 < u < 0.5) or (
+                    u_ahu > self.MIXED_AHU_DEADBAND and u < 0.0
+                ):
+                    damper *= self.MIXED_DAMPER_SCALE
+                damper_idx = action_indices.get("supply_air_damper_percentage_command")
+                if damper_idx is not None:
+                    continuous[damper_idx] = np.float32(2.0 * damper - 1.0)
+                reheat_idx = action_indices.get("reheat_valve_percentage_command")
+                if reheat_idx is not None:
+                    continuous[reheat_idx] = np.float32(2.0 * max(0.0, u) - 1.0)
+
+            p_boost = max(0.0, 1.5 * float(np.tanh(ahu_out[1])))
+            p_cmd = float(np.clip(self.WORK_PRESSURE_NORM + p_boost, -1.0, 1.0))
+
+            if ctrl["pressure_idx"] is not None:
+                continuous[ctrl["pressure_idx"]] = np.float32(p_cmd)
+            # 4. Economizer làm mát tự do đầy đủ xuống tới target
+            if ctrl.get("recirc_idx") is not None:
+                continuous[ctrl["recirc_idx"]] = np.float32(
+                    self._econ_recirc_v5(obs, ctrl, u_ahu, p_cmd)
+                )
+            discrete[ctrl["run_discrete_idx"]] = 1
+
+        reheat_demands = [max(0.0, u) for u in all_zone_us]
+        max_rh = max(reheat_demands) if reheat_demands else 0.0
+        mean_rh = float(np.mean(reheat_demands)) if reheat_demands else 0.0
+        any_heat = max_rh > 0.01
+
+        if self.water_temp_idx is not None:
+            if any_heat:
+                frac = float(
+                    np.clip(
+                        max(self.WATER_REHEAT_GAIN * mean_rh, self.WATER_MAX_WEIGHT * max_rh),
+                        0.0,
+                        1.0,
+                    )
+                )
+                continuous[self.water_temp_idx] = np.float32(2.0 * frac - 1.0)
+            else:
+                continuous[self.water_temp_idx] = np.float32(-1.0)
+        # 5. Điều chỉnh áp suất bơm nước nóng 5–16 bar theo tải sưởi cực đại
+        if self.water_pressure_idx is not None:
+            if any_heat:
+                dp_bar = self.WATER_DP_MIN_BAR + self.WATER_DP_SPAN_BAR * max_rh
+                dp_norm = float(np.clip(2.0 * (dp_bar / 20.0) - 1.0, -0.9, 1.0))
+                continuous[self.water_pressure_idx] = np.float32(dp_norm)
+            else:
+                continuous[self.water_pressure_idx] = np.float32(-1.0)
+        if 0 <= self.water_discrete_idx < self.n_discrete:
+            discrete[self.water_discrete_idx] = 1 if any_heat else 0
+
+        return {"continuous_action": continuous, "discrete_action": discrete}

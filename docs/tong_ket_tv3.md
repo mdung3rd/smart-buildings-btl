@@ -2,8 +2,9 @@
 
 - **Thành viên:** TV3 — Bùi Mạnh Dũng (`mdung3rd`, nhánh git `tv3`)
 - **Đội Kaggle:** `INT3405E2_GoodTeam`
-- **Ngày chốt kỹ thuật:** 10/12/2026 (trước hạn nộp 14/12/2026)
-- **Kết quả tốt nhất nhánh TV3:** **`TV3NeuralV4 - Version 2` — Public LB `0,01309`** (giảm **82,3%** so với mốc `pid_water` `0,07414` và **80,1%** so với `tv3_q50` `0,06577`, qua **9 bước cải tiến đơn điệu liên tiếp**).
+- **Ngày cập nhật cuối:** 11/12/2026 (trước hạn nộp 14/12/2026)
+- **Kết quả Public LB đã nộp gần nhất:** **`TV3NeuralV4 - Version 2` — Public LB `0,01309`** (giảm **82,3%** so với `pid_water` `0,07414`).
+- **Bản chốt cuối sẵn sàng nộp (`TV3NeuralV5`, `notebooks/tv3_neural_v5_submit.ipynb`):** nâng cấp thêm **6 cải tiến nhiệt động lực học** qua kiểm chứng ablation độc lập — thắng **12/13** kịch bản so với `TV3NeuralV4` (**+9,95%** trên 5 khí hậu Dev 1.008 bước, **+5,89%** trên 8 kịch bản Holdout chưa từng thấy + tòa lớn + tòa sinh mới `building_0700` 2.016 bước).
 - **Tổng thời gian chạy Kaggle đã ghi log (`results_logs/runtime_log.csv`):** **`48,06 giờ` CPU** (vượt chỉ tiêu 40 giờ/người; chưa kể các phiên Commit submit ngắn ~0,22h/lần).
 
 ---
@@ -34,12 +35,13 @@
 | 7 | `TV3ZonePIv3CMAES - Version 1` | Tối ưu đồng thời 10 tham số bằng **CMA-ES** (vòng 2, 6 Dev + 6 Holdout) | 0,01401 | **+4,4%** | +81,1% |
 | 8 | `TV3NeuralLiteBest - Version 2` | + **Residual Neural Policy 8 trọng số dùng chung AHU** (học bằng CMA-ES) | 0,01381 | **+1,4%** | +81,4% |
 | **9** | **`TV3NeuralV4 - Version 2`** | **+ Sửa bơm/quạt ngoài giờ & chống xung đột AHU hỗn tải** | **0,01309** | **+5,2%** | **+82,3%** |
+| **10** | **`TV3NeuralV5` *(chờ nộp)*** | **+ 6 cải tiến vật lý (tắt ngoài giờ, precond bất đối xứng, gió lạnh 285K, sửa economizer, bơm 5–16 bar, biên 0,15K)** | *(chờ Kaggle)* | **+5,9%–9,9% local** | — |
 
 ---
 
-## 3. Kiến trúc hệ thống cuối cùng (`TV3NeuralV4`)
+## 3. Kiến trúc hệ thống cuối cùng (`TV3NeuralV5`)
 
-Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_policy.py` và notebook độc lập `notebooks/tv3_neural_v4_submit.ipynb`, gồm **4 tầng** kế thừa từ `PIDWaterResetPolicy`:
+Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_policy.py` và notebook độc lập `notebooks/tv3_neural_v5_submit.ipynb`, gồm **5 tầng** kế thừa từ `PIDWaterResetPolicy`:
 
 1. **Tầng điều khiển theo từng vùng (Per-Zone PI + Economic Target):**
    - Mỗi VAV chạy vòng PI riêng ($u = K_p e + K_i \int e$, tích phân có điều kiện chống wind-up) với $K_p = 0{,}12377$, $K_i = 0{,}00847$.
@@ -54,9 +56,15 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
    - Đầu ra 2 điều chỉnh phi tuyến (`tanh`) cho **nhiệt độ gió cấp (`du_ahu`)** và **áp suất quạt (`p_cmd`)**:
      - Trọng số học được `-0,30237` trên nhiệt độ ngoài trời tự hạ gió cấp khi trời nóng và nâng khi trời lạnh.
      - Trọng số `+0,14446` trên độ lệch lạnh tệ nhất chỉ tăng áp suất quạt khi có vùng tụt sâu ngoài dải tiện nghi.
-4. **Tầng xử lý ngoài giờ & chống xung đột AHU hỗn tải (`TV3NeuralV4`):**
-   - Hạ áp suất quạt ngoài giờ về mức sàn `-1,0`, tắt hoàn toàn bơm nước nóng ngoài giờ khi không có AHU nào đang sưởi (khắc phục lỗi `PIDPolicy` gốc bật bơm nước khi đang làm mát ban đêm), tắt cooling hold khi ngoài trời đã mát.
+4. **Tầng xử lý ngoài giờ & chống xung đột AHU hỗn tải (`TV3NeuralV4` → `TV3NeuralV5`):**
    - Giảm 50% độ mở damper (`MIXED_DAMPER_SCALE = 0,50`) cho vùng có nhu cầu ngược chiều với nhiệt gió cấp AHU (`u_ahu`), tránh lãng phí năng lượng đối kháng.
+5. **Tầng tối ưu nhiệt động lực học trực tiếp từ phương trình simulator (`TV3NeuralV5`):**
+   - **Tắt hoàn toàn HVAC ngoài giờ** (đêm & cuối tuần khi `occupancy = 0`, triệt tiêu điện chạy đêm không có lợi ích tiện nghi ở khí hậu nóng).
+   - **Preconditioning bất đối xứng theo tải:** chỉ hoãn sưởi buổi sáng theo công thức `lead_h = min(2, max_heat_gap / 5,0 + 0,15)` hướng tới `lo + 0,15 K`; giữ làm mát sớm buổi sáng (tận dụng giá điện 16¢/kWh lúc 4–6h và nhiệt dung sàn bê tông).
+   - **Gió cấp lạnh sâu 285 K (`u_ahu = -1,0`) khi làm mát trời nóng (`oat_k > mean_zone_t`)** để giảm lưu lượng gió nóng ngoài trời (30% sàn gió tươi) hút vào; và chốt `u_ahu = +1,0` khi thuần sưởi để chiller không bao giờ bật nhầm.
+   - **Sửa lỗi trần 294 K của economizer (`_econ_recirc_v5`):** cho phép gió mát ngoài trời miễn phí trộn thẳng xuống tới nhiệt độ gió cấp mục tiêu `target` bất cứ khi nào `inside > target`.
+   - **Điều chỉnh áp suất bơm nước nóng 5–16 bar theo tải sưởi cực đại** (`WATER_DP_MIN_BAR = 5,0`, `WATER_DP_SPAN_BAR = 11,0`) thay vì ép cứng `20 bar`, giảm mạnh công suất bơm ($\propto dP^{1{,}5}$).
+   - **Ôm sát biên tiện nghi miễn phí hơn:** `ZONE_MARGIN_K = 0,15 K`, `ZONE_SHIFT_K = 1,45 K`.
 
 ---
 
@@ -70,6 +78,7 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 | `TV3NeuralPI` (**26 trọng số** / 4 Dev) vs `zpi3_cmaes` | +2,76% (2/4) | **-2,84%** Holdout (1/6 — **overfit**) | **Loại bỏ tại cổng Holdout** (không nộp) |
 | `TV3NeuralLiteBest` (**8 trọng số** / 8 Dev) vs `zpi3_cmaes` | **+0,58%** (4/8) | **+0,66%** Holdout (**5/6 thắng**) | **Chấp nhận** → Public LB `0,01401 → 0,01381` |
 | `TV3NeuralV4` vs `TV3NeuralLiteBest` | **+1,03%** (5/5) | **+0,5%** trên `0700/fairbanks_1` (**6/6 thắng, 0 thua**) | **Chấp nhận** → Public LB `0,01381 → 0,01309` |
+| `TV3NeuralV5` vs `TV3NeuralV4` | **+9,95%** (5/5 khí hậu, 1.008b) | **+5,89%** trên 8 Holdout/tòa lớn/`0700` (**7/8 thắng**, 2.016b) | **Chấp nhận (Bản chốt cuối)** → sẵn sàng nộp Kaggle |
 
 ---
 
