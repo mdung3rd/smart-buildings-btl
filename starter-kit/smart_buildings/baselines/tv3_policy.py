@@ -1515,3 +1515,28 @@ class TV3NeuralV5(TV3NeuralV4):
             discrete[self.water_discrete_idx] = 1 if any_heat else 0
 
         return {"continuous_action": continuous, "discrete_action": discrete}
+
+
+
+class TV3NeuralV5CMAES(TV3NeuralV5):
+    """TV3NeuralV5 với 10 tham số tối ưu đồng thời bằng CMA-ES Vòng 3 (6,84h CPU).
+
+    Kiểm chứng 2.016 bước so với TV3NeuralV5 (0,01191):
+    - Dev (6 kịch bản):     +3,93% (thắng 6/6)
+    - Holdout (6 tòa riêng): +2,49% (thắng 6/6)
+    """
+
+    ZONE_KP: float = 0.08671
+    ZONE_KI: float = 0.02074
+    ZONE_SHIFT_K: float = 2.0
+    ZONE_MARGIN_K: float = 0.13871
+    SUPPLY_QUANTILE: float = 0.23653
+    WATER_REHEAT_GAIN: float = 1.6205
+    WATER_MAX_WEIGHT: float = 1.16924
+    HEAT_PRECOND_RATE_K_PER_H: float = 9.47287
+    WATER_DP_MIN_BAR: float = 4.7192
+    MIXED_DAMPER_SCALE: float = 0.34441
+
+    @property
+    def name(self) -> str:
+        return "tv3_neural_v5_cmaes"
