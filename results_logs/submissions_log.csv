@@ -20,3 +20,5 @@ date,member,version,description,public_score,notes
 2026-12-10,tv2,"TV2 Smart Buildings - Version 12","TV2LearnedPolicy (v12)",0.01214,"Xac nhan tren Kaggle Submissions"
 2026-12-10,tv2,"TV2 Smart Buildings - Version 13","TV2LearnedPolicy (v13)",0.01214,"Bai manh nhat doi (TV2); de xuat tick 1 Final"
 2026-12-10,tv3,"TV3NeuralV4 - Version 2","TV3NeuralLiteBest + sua bom/quat ngoai gio + chong xung dot AHU hon tai",0.01309,"+5.2% vs TV3NeuralLiteBest; +82.3% vs pid_water; de xuat tick 1 Final"
+
+2026-12-12,tv3,"TV3NeuralV5 - Version 2","TV3NeuralV4 + 6 cai tien vat ly (tat ngoai gio, precond bat doi xung, gio lanh 285K, sua economizer, bom 5-16 bar, bien 0.15K)",0.01191,"+9.0% vs TV3NeuralV4; +83.9% vs pid_water; diem cao nhat doi -> tick Final #1"

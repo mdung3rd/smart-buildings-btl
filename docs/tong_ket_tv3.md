@@ -2,9 +2,8 @@
 
 - **Thành viên:** TV3 — Bùi Mạnh Dũng (`mdung3rd`, nhánh git `tv3`)
 - **Đội Kaggle:** `INT3405E2_GoodTeam`
-- **Ngày cập nhật cuối:** 11/12/2026 (trước hạn nộp 14/12/2026)
-- **Kết quả Public LB đã nộp gần nhất:** **`TV3NeuralV4 - Version 2` — Public LB `0,01309`** (giảm **82,3%** so với `pid_water` `0,07414`).
-- **Bản chốt cuối sẵn sàng nộp (`TV3NeuralV5`, `notebooks/tv3_neural_v5_submit.ipynb`):** nâng cấp thêm **6 cải tiến nhiệt động lực học** qua kiểm chứng ablation độc lập — thắng **12/13** kịch bản so với `TV3NeuralV4` (**+9,95%** trên 5 khí hậu Dev 1.008 bước, **+5,89%** trên 8 kịch bản Holdout chưa từng thấy + tòa lớn + tòa sinh mới `building_0700` 2.016 bước).
+- **Ngày cập nhật cuối:** 12/12/2026 (trước hạn nộp 14/12/2026)
+- **Kết quả Public LB tốt nhất nhánh TV3 (& cao nhất toàn đội):** **`TV3NeuralV5 - Version 2` — Public LB `0,01191`** (giảm **83,9%** so với mốc `pid_water` `0,07414` và **+9,0%** so với `TV3NeuralV4` `0,01309`, qua **10 bước cải tiến đơn điệu liên tiếp**, 100% tự thiết kế từ đầu trên nền `PIDWaterResetPolicy`).
 - **Tổng thời gian chạy Kaggle đã ghi log (`results_logs/runtime_log.csv`):** **`48,06 giờ` CPU** (vượt chỉ tiêu 40 giờ/người; chưa kể các phiên Commit submit ngắn ~0,22h/lần).
 
 ---
@@ -22,7 +21,7 @@
 
 ---
 
-## 2. Hành trình 9 bước tiến bộ đơn điệu trên Public Leaderboard
+## 2. Hành trình 10 bước tiến bộ đơn điệu trên Public Leaderboard
 
 | # | Bài nộp (`mdung3rd`) | Nâng cấp kỹ thuật chính | Public Score | So với bước trước | So với `pid_water` |
 |---|---|---|---:|---:|---:|
@@ -35,7 +34,7 @@
 | 7 | `TV3ZonePIv3CMAES - Version 1` | Tối ưu đồng thời 10 tham số bằng **CMA-ES** (vòng 2, 6 Dev + 6 Holdout) | 0,01401 | **+4,4%** | +81,1% |
 | 8 | `TV3NeuralLiteBest - Version 2` | + **Residual Neural Policy 8 trọng số dùng chung AHU** (học bằng CMA-ES) | 0,01381 | **+1,4%** | +81,4% |
 | **9** | **`TV3NeuralV4 - Version 2`** | **+ Sửa bơm/quạt ngoài giờ & chống xung đột AHU hỗn tải** | **0,01309** | **+5,2%** | **+82,3%** |
-| **10** | **`TV3NeuralV5` *(chờ nộp)*** | **+ 6 cải tiến vật lý (tắt ngoài giờ, precond bất đối xứng, gió lạnh 285K, sửa economizer, bơm 5–16 bar, biên 0,15K)** | *(chờ Kaggle)* | **+5,9%–9,9% local** | — |
+| **10** | **`TV3NeuralV5 - Version 2`** | **+ 6 cải tiến vật lý (tắt ngoài giờ, precond bất đối xứng, gió lạnh 285K, sửa economizer, bơm 5–16 bar, biên 0,15K)** | **0,01191** | **+9,0%** | **+83,9%** |
 
 ---
 
@@ -78,7 +77,7 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 | `TV3NeuralPI` (**26 trọng số** / 4 Dev) vs `zpi3_cmaes` | +2,76% (2/4) | **-2,84%** Holdout (1/6 — **overfit**) | **Loại bỏ tại cổng Holdout** (không nộp) |
 | `TV3NeuralLiteBest` (**8 trọng số** / 8 Dev) vs `zpi3_cmaes` | **+0,58%** (4/8) | **+0,66%** Holdout (**5/6 thắng**) | **Chấp nhận** → Public LB `0,01401 → 0,01381` |
 | `TV3NeuralV4` vs `TV3NeuralLiteBest` | **+1,03%** (5/5) | **+0,5%** trên `0700/fairbanks_1` (**6/6 thắng, 0 thua**) | **Chấp nhận** → Public LB `0,01381 → 0,01309` |
-| `TV3NeuralV5` vs `TV3NeuralV4` | **+9,95%** (5/5 khí hậu, 1.008b) | **+5,89%** trên 8 Holdout/tòa lớn/`0700` (**7/8 thắng**, 2.016b) | **Chấp nhận (Bản chốt cuối)** → sẵn sàng nộp Kaggle |
+| `TV3NeuralV5` vs `TV3NeuralV4` | **+9,95%** (5/5 khí hậu, 1.008b) | **+5,89%** trên 8 Holdout/tòa lớn/`0700` (**7/8 thắng**, 2.016b) | **Chấp nhận** → Public LB `0,01309 → 0,01191` |
 
 ---
 
@@ -106,7 +105,7 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 
 ## 7. Checklist đóng gói nộp bài (trước hạn 14/12/2026)
 
-- [ ] **Tick 2 Final Submissions trên Kaggle:** khuyến nghị chọn `TV2 Smart Buildings - Version 13` (`0,01214`) + `TV3NeuralV4 - Version 2` (`0,01309`) để đa dạng hóa kiến trúc trên 67% tập Private LB.
+- [ ] **Tick 2 Final Submissions trên Kaggle:** khuyến nghị chọn **`TV3NeuralV5 - Version 2` (`0,01191`)** + **`TV2 Smart Buildings - Version 13` (`0,01214`)** để tối ưu cả điểm số lẫn đa dạng kiến trúc trên 67% tập Private LB.
 - [ ] **Code (`code.zip`):** nén mã nguồn (không kèm `results/`, `.venv/`, hay dữ liệu nặng `building_07*`).
 - [ ] **Notebooks (`notebooks.zip`):** gồm các notebook huấn luyện CMA-ES và notebook submit độc lập trong `notebooks/`.
 - [ ] **Google Drive (nếu cần):** chỉ tải dữ liệu tự sinh (tòa `building_0700..0707`, log kết quả nặng) và gắn link vào `README.md` + báo cáo.
