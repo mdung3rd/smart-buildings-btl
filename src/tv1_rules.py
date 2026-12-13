@@ -12,26 +12,23 @@ Phần thiết kế & cải tiến của TV1 (Đào Trọng Vinh):
    - Mỗi VAV giữ một trạng thái tích phân riêng bám sát biên trong của dải
      nhiệt độ mục tiêu (làm mát bám cận trên, sưởi bám cận dưới) để đạt 100%
      điểm comfort nhưng tiết kiệm tối đa điện/gas.
-   - Hệ số P/I bất đối xứng theo hằng số thời gian 5 phút của mô phỏng: làm mát
-     dùng gain vừa phải để triệt tiêu dao động mạnh; sưởi dùng gain cao hơn để
-     hồi phục kịp trong thời tiết cực lạnh (như Fairbanks).
+   - Hệ số P/I vừa phải theo bước mô phỏng 5 phút (`ZONE_KP_HEAT=0.08`,
+     `ZONE_KI_HEAT=0.03`, `ZONE_KP_COOL=0.07`, `ZONE_KI_COOL=0.025`) để dập
+     hoàn toàn dao động nhiệt ở cả mùa hè nóng lẫn mùa đông cực lạnh.
 2. Thermal-capacity matching cho sưởi VAV dựa trên nhiệt độ gió trộn thực tế:
-   - Tự tính `T_sup_actual = min(T_mixed, T_sat_setpoint)` (vì cảm biến AHU trong
-     mô phỏng trả về setpoint chứ không phản ánh gió trộn lạnh) và tính lưu
-     lượng gió tối ưu `flow*` từ công suất coil nước nóng để gió xả luôn đạt
-     ngưỡng ấm ~308 K, tránh thổi quá nhiều gió lạnh vào phòng sưởi.
-3. Static Pressure Reset tách biệt làm mát vs sưởi:
-   - Làm mát: giữ áp suất quạt ở sàn 200 Pa cho đến khi van gió bão hòa vượt
-     ngưỡng `AHU_PRESSURE_KNEE` mới tăng áp suất.
-   - Sưởi: đặt áp suất quạt nhỏ nhất đủ cấp `flow*` cho phòng lạnh nhất.
-4. Trim-and-Respond cho `supply_air_temperature_setpoint` + Economizer tỷ lệ.
-5. Pre-conditioning thích ứng (`comfort_mode_soon` + mồi sớm thêm 1h khi trời
-   quá lạnh) và nới biên làm mát ban đêm/cuối tuần (`ECO_COOL_RELAX_K`).
-6. Đóng gói sạch sẽ hỗ trợ `params` để TV3 (Dũng) tối ưu tham số và TV2 (Hiếu)
+   - Tự tính `T_sup_actual = min(T_mixed, T_sat_setpoint)` và lưu lượng gió tối
+     ưu `flow*` từ công suất coil nước nóng để gió xả luôn đạt ~308 K, tránh
+     thổi quá nhiều gió lạnh vào phòng sưởi.
+3. Static Pressure Reset tách biệt làm mát vs sưởi & Trim-and-Respond `T_sup`.
+4. Quản lý chế độ đêm/cuối tuần & Pre-conditioning đa chặng:
+   - Khi không có người (`not is_comfort_active`) và phòng đang nằm gọn trong
+     dải eco nới rộng (`ECO_HEAT_RELAX_K`, `ECO_COOL_RELAX_K`), xả nhanh tích
+     phân ban ngày để tắt hẳn AHU/chiller thay vì chạy điều hòa suốt đêm.
+   - Khi trời lạnh (`OAT < COLD_PRECOND_OAT_K`), mồi sưởi sớm 2–3 giờ trước giờ
+     làm việc để các phòng kịp đạt ngưỡng comfort trước khi nhân viên đến.
+5. Đóng gói sạch sẽ hỗ trợ `params` để TV3 (Dũng) tối ưu tham số và TV2 (Hiếu)
    dùng trực tiếp làm nền cho `Residual PPO`.
 """
-
-from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
@@ -58,34 +55,36 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
     # --- 1. Per-zone PI bất đối xứng (TV3 có thể tối ưu qua `params`) ---
     ZONE_KP_COOL = 0.07
     ZONE_KI_COOL = 0.025
-    ZONE_KP_HEAT = 0.20
-    ZONE_KI_HEAT = 0.075
+    ZONE_KP_HEAT = 0.08
+    ZONE_KI_HEAT = 0.030
     ZONE_INTEGRAL_DECAY = 0.998
     ZONE_INTEGRAL_LIMIT = 1.0
-    ZONE_MARGIN_COMFORT_K = 0.30
+    ZONE_MARGIN_COMFORT_K = 0.22
     ZONE_MARGIN_ECO_K = 0.25
 
     # --- 2. Tách tầng sưởi & làm mát trên VAV ---
-    REHEAT_SPLIT = 0.45          # u_zone in [0, 0.45] -> mở reheat; > 0.45 mở thêm lưu lượng gió
+    REHEAT_SPLIT = 0.40          # u_zone in [0, 0.40] -> mở reheat; > 0.40 mở thêm lưu lượng gió
     ZONE_IDLE_THRESH = 0.015
 
     # --- 3. Điều khiển AHU (Trim-and-Respond T_sup & Static Pressure Reset) ---
-    AHU_SAT_MAX_COOL_K = 295.0
+    AHU_SAT_MAX_COOL_K = 293.0
     AHU_SAT_KP = 1.5
-    AHU_SAT_KI = 0.35
-    AHU_PRESSURE_KNEE = 0.75     # Giữ quạt 200 Pa khi làm mát đến khi cool_u vượt 75%
+    AHU_SAT_KI = 0.55
+    AHU_PRESSURE_KNEE = 0.88     # Giữ quạt 200 Pa khi làm mát đến khi cool_u vượt 88%
     AHU_OFF_THRESH = 0.02
 
     # --- 4. Pre-conditioning & Night Setback ---
-    PRECOND_MARGIN_K = 0.40
-    COLD_PRECOND_OAT_K = 270.15  # Dưới -3 C thì mồi sưởi sớm hơn 1h trước comfort_mode_soon
-    COLD_PRECOND_SLACK_K = 0.20
-    ECO_COOL_RELAX_K = 4.0       # Đêm/cuối tuần không có người -> nới trần làm mát +4K
+    PRECOND_MARGIN_K = 0.35
+    COLD_PRECOND_OAT_K = 273.15  # Dưới 0 C mồi sưởi sớm 2h; dưới -5 C mồi sớm 3h
+    COLD_PRECOND_DEEP_OAT_K = 268.15
+    ECO_HEAT_RELAX_K = 6.2       # Đêm/cuối tuần không có người -> hạ sàn sưởi để AHU tự trôi
+    ECO_COOL_RELAX_K = 10.0      # Đêm/cuối tuần không có người -> nới trần làm mát để tắt chiller
 
     # --- 5. Hệ thống nước nóng & hằng số vật lý coil ---
     WATER_HEAT_THRESH = 0.015
-    WATER_MIN_FRAC = 0.15
-    PUMP_MIN_FRAC = 0.30
+    WATER_MIN_FRAC = 0.06
+    PUMP_MIN_FRAC = 0.12
+    PUMP_SCALE = 0.70            # Giảm áp suất bơm theo tải vì công suất bơm ~ dP^1.5
     MAX_DISCHARGE_AIR_K = 308.15
     DEFAULT_VAV_MAX_AIR_FLOW = 2.0
     WATER_FLOW_FACTOR_DEFAULT = 0.108
@@ -108,10 +107,12 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
         "AHU_PRESSURE_KNEE",
         "PRECOND_MARGIN_K",
         "COLD_PRECOND_OAT_K",
-        "COLD_PRECOND_SLACK_K",
+        "COLD_PRECOND_DEEP_OAT_K",
+        "ECO_HEAT_RELAX_K",
         "ECO_COOL_RELAX_K",
         "WATER_MIN_FRAC",
         "PUMP_MIN_FRAC",
+        "PUMP_SCALE",
     )
 
     def __init__(
@@ -121,7 +122,6 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
         params: Mapping[str, Any] | None = None,
         **kwargs: Any,
     ) -> None:
-        # Áp dụng tham số ghi đè trước khi khởi tạo nếu TV3 truyền vào từ Search/CMA-ES
         merged_params: dict[str, Any] = {}
         if params:
             merged_params.update(params)
@@ -142,7 +142,6 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
             "hws_supply_water_temperature_sensor"
         )
 
-        # Chỉ số lưu lượng thiết kế từng VAV (raw m3/s) để tổng quát cho mọi tòa nhà mới
         self.vav_flow_idx: dict[str, int | None] = {}
         for ctrl in self.ahu_controllers:
             for vav_id, _, _ in ctrl["zones"]:
@@ -215,23 +214,23 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
                 return False, True, (c_low + m, c_high - m), False
             return False, True, (c_low, c_high), False
 
+        # Mồi sưởi đa chặng vào sáng sớm khi thời tiết lạnh để tránh thiếu nhiệt lúc 06:00
         min_oat = self._get_min_oat(obs)
-        early_hour = (self.morning_start_hour - 2) % 24
-        if (
-            is_weekday
-            and hour == early_hour
-            and min_oat is not None
-            and min_oat < self.COLD_PRECOND_OAT_K
-        ):
-            return (
-                False,
-                True,
-                (c_low - self.COLD_PRECOND_SLACK_K, c_high + 1.5),
-                False,
-            )
+        h1 = (self.morning_start_hour - 2) % 24
+        h2 = (self.morning_start_hour - 3) % 24
+        if is_weekday and min_oat is not None and min_oat < self.COLD_PRECOND_OAT_K:
+            if hour == h1:
+                return False, True, (c_low - 0.10, c_high + 1.5), False
+            if hour == h2 and min_oat < self.COLD_PRECOND_DEEP_OAT_K:
+                return False, True, (c_low - 1.00, c_high + 2.0), False
 
         e_low, e_high = self.eco_temp_window
-        return False, False, (e_low, e_high + self.ECO_COOL_RELAX_K), False
+        return (
+            False,
+            False,
+            (e_low - self.ECO_HEAT_RELAX_K, e_high + self.ECO_COOL_RELAX_K),
+            False,
+        )
 
     def _effective_zone_band(
         self,
@@ -252,6 +251,7 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
         lo: float,
         hi: float,
         margin: float,
+        is_comfort_active: bool = True,
     ) -> tuple[float, float]:
         """Cập nhật vòng PI riêng cho từng zone (u > 0: sưởi, u < 0: làm mát)."""
         eff_margin = min(margin, max(0.0, 0.35 * (hi - lo)))
@@ -272,7 +272,10 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
             ki = self.ZONE_KI_COOL
 
         integ = self.zone_integrals.get(vav_id, 0.0)
-        if err != 0.0 and (integ * err < 0.0):
+        if not is_comfort_active and err == 0.0:
+            # Ngoài giờ và nằm gọn trong dải eco: xả nhanh tích phân ban ngày để tắt hẳn AHU
+            integ = integ * 0.5
+        elif err != 0.0 and (integ * err < 0.0):
             integ = integ * 0.70 + ki * err
         else:
             integ = integ * self.ZONE_INTEGRAL_DECAY + ki * err
@@ -282,6 +285,8 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
         self.zone_integrals[vav_id] = integ
 
         u = float(np.clip(kp * err + integ, -1.0, 1.0))
+        if not is_comfort_active and err == 0.0 and abs(u) < 0.15:
+            u = 0.0
         raw_err = self._deadband_error(zone_temp, lo, hi)
         return u, raw_err
 
@@ -412,7 +417,9 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
                 lo, hi = self._effective_zone_band(
                     obs, vav_id, low_temp, high_temp, use_sensor_band
                 )
-                u_z, raw_err = self._update_zone_pi(vav_id, zone_temp, lo, hi, margin)
+                u_z, raw_err = self._update_zone_pi(
+                    vav_id, zone_temp, lo, hi, margin, is_comfort_active=is_comfort_active
+                )
                 vav_max_flow = self._get_vav_max_flow(obs, vav_id)
                 zone_signals.append(
                     (vav_id, zone_temp, u_z, raw_err, vav_max_flow, action_indices)
@@ -605,7 +612,11 @@ class TV1RulesPolicy(PIDWaterResetPolicy):
             )
             pump_frac = float(
                 np.clip(
-                    max(self.PUMP_MIN_FRAC, max_heat_u, min(1.0, max_heat_raw_err / 2.0)),
+                    max(
+                        self.PUMP_MIN_FRAC,
+                        self.PUMP_SCALE * max_heat_u,
+                        min(1.0, max_heat_raw_err / 2.0),
+                    ),
                     0.0,
                     1.0,
                 )

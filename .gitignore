@@ -224,11 +224,42 @@ __marimo__/
 # --- Dự án BTL ---
 .venv/
 starter-kit/.venv/
-starter-kit/smart_buildings/results/
+
+# Kết quả đánh giá / mô phỏng sinh tự động (giữ lại results_logs/)
 results/
+results_tv1*/
+results_smoke/
+smart_buildings/results/
+smart_buildings/results*/
+starter-kit/smart_buildings/results/
+starter-kit/smart_buildings/results*/
+
+# Dữ liệu holdout / test không được đưa lên repo
+starter-kit/smart_buildings/test_buildings/
+starter-kit/smart_buildings/test_scenarios/
+**/holdout*/
+**/test_set*/
+
+# Dữ liệu, model checkpoints, bundle nén & media
 data/
 *.pkl
 *.pt
 *.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.h5
+*.npz
 *.zip
+*.tar.gz
+*.mp4
+*.gif
+
+# Credentials, IDE & OS
+kaggle.json
+.kaggle/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
 .ipynb_checkpoints/

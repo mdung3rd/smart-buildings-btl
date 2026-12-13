@@ -1,2 +1,10 @@
 date,member,notebook,version,runtime_hours,gpu_or_cpu,notes
 2026-11-29,TV1,notebook17c0701334,1,0.2072,CPU,"Save & Run All (12m 26s), test submit Version 1"
+2026-12-10,TV1,tv1-smart-buildings,1,3.2833,CPU,"Save & Run All (3h 17m), smoke test + eval_parallel tv1_rules"
+2026-12-10,TV1,tv1-smart-buildings,2,3.1500,CPU,"Save & Run All (3h 09m), eval_parallel tv1_rules 30 kich ban"
+2026-12-11,TV1,tv1-smart-buildings,5,3.0167,CPU,"Save & Run All (3h 01m)"
+2026-12-11,TV1,tv1-smart-buildings,6,3.0000,CPU,"Save & Run All (3h 00m)"
+2026-12-11,TV1,tv1-smart-buildings,7,10.0833,CPU,"Save & Run All (10h 05m), tv1_kaggle_experiments ablation (ablation_2_perzone_pi_basic=0.00979)"
+2026-12-11,TV1,tv1-smart-buildings,8,9.2667,CPU,"Save & Run All (9h 16m)"
+2026-12-11,TV1,tv1-smart-buildings,9,9.5500,CPU,"Save & Run All (9h 33m)"
+2026-12-12,TV1,tv1-smart-buildings,10,8.9333,CPU,"Save & Run All (8h 56m)"
