@@ -11,3 +11,12 @@ date,member,notebook,version,runtime_hours,gpu_or_cpu,notes
 2026-12-06,TV2,TV2 Smart Buildings,v7,0.23,CPU,Submit lan 5 (RL v2 Residual PPO 500k + base_action + held-out b8) - 13m 50s
 2026-12-06,TV2,TV2 Train RL,v6,9.13,CPU,Train RL v3 Residual PPO tren zone_pi_off + zone_target (total_steps=500000 num_envs=4) - 9h 7m 44s
 2026-12-07,TV2,TV2 Smart Buildings,v8,0.15,CPU,Submit lan 6 (RL v3 zone_pi_off + zone_target) - 8m 49s
+2026-12-07,TV2,TV2 Train RL,v7,0.04,CPU,Smoke test RL v4 tren 240 kich ban (80 steps) - 2m 20s
+2026-12-07,TV2,TV2 Train RL,v8,10.05,CPU,Train RL v4 Residual PPO tren zone_pi_v4 + 240 kich ban x 30 ngay (550k steps) - 10h 2m 51s
+2026-12-08,TV2,TV2 Train RL,v9,9.49,CPU,Train RL v4.1 Residual PPO tren zone_pi_v4 + KL early-stop (550k steps) - 9h 29m 31s
+2026-12-08,TV2,TV2 Train RL,v10,10.39,CPU,Train RL v4.2 Residual PPO tren zone_pi_v4 + critic-warmup 15 (550k steps) - 10h 23m 7s
+2026-12-09,TV2,TV2 Smart Buildings,v10,0.16,CPU,Submit lan 7 (RL v4 zone_pi_v4 economizer fix) - 9m 28s
+2026-12-10,TV2,TV2 Train RL,v11,5.32,CPU,Train RL v5 Supervisory Target-Only PPO tren zone_pi_v5 (450k steps) - 5h 19m 16s
+2026-12-12,TV2,TV2 Smart Buildings,v13,0.24,CPU,Submit lan 8 (RL v5 Supervisory Target-Only tren zone_pi_v5) - 14m 24s
+2026-12-13,TV2,TV2 Train RL,v12,9.56,CPU,Train RL v6 Supervisory 2D PPO tren zone_pi_v6 mix_sat (550k steps) - 9h 33m 38s
+2026-12-13,TV2,TV2 Smart Buildings,v14,0.23,CPU,Submit lan 9 (RL v6 zone_pi_v6 mix_sat) - 13m 39s

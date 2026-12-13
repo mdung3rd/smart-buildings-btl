@@ -54,6 +54,12 @@ def _import_pid_water():
 def _build_zone_pi_class():
     """Build compact single-class per-zone PI base controller over pid_water."""
     PIDWaterResetPolicy = _import_pid_water()
+    from smart_buildings.baselines.pid_plus import (
+        ECON_K_PER_PA,
+        MIN_STATIC_PRESSURE_PA,
+        SUPPLY_AIR_MAX_K,
+        SUPPLY_AIR_MIN_K,
+    )
 
     class ZonePIBasePolicy(PIDWaterResetPolicy):
         """Per-zone PI in work hours + cooling hold + demand SAT + weekend setback."""
@@ -72,6 +78,12 @@ def _build_zone_pi_class():
 
         @property
         def name(self) -> str:
+            if self.v5_mode and self.mix_sat:
+                return "zone_pi_v6"
+            if self.v5_mode:
+                return "zone_pi_v5"
+            if self.off_hours_shutdown and self.econ_fix:
+                return "zone_pi_v4"
             return "zone_pi_off" if self.off_hours_shutdown else "zone_pi"
 
         def __init__(
@@ -79,8 +91,16 @@ def _build_zone_pi_class():
             building_meta_data: Mapping[str, Any],
             action_spec: Any,
             off_hours_shutdown: bool = False,
+            econ_fix: bool = False,
+            v5_mode: bool = False,
+            mix_sat: bool = False,
         ) -> None:
             self.off_hours_shutdown = bool(off_hours_shutdown)
+            self.econ_fix = bool(econ_fix)
+            self.v5_mode = bool(v5_mode)
+            self.mix_sat = bool(mix_sat)
+            if self.v5_mode:
+                self.MIN_DAMPER = 0.0
             super().__init__(building_meta_data, action_spec)
             stats = self.observation_normalization_metadata.get("outside_air_temperature_sensor", {})
             self._oat_mean = float(stats.get("sample_mean", 0.0))
@@ -152,7 +172,8 @@ def _build_zone_pi_class():
             base_target = float(np.clip(target, lo + 0.3, hi - 0.3))
             offset = self._zone_target_offsets.get(self._cur_vav, 0.0) if self._cur_vav is not None else 0.0
             if offset != 0.0:
-                return float(np.clip(base_target + offset, lo + 0.1, hi - 0.1))
+                margin = 0.20 if self.v5_mode else 0.10
+                return float(np.clip(base_target + offset, lo + margin, hi - margin))
             return base_target
 
         def _command_zones(self, continuous, zones, obs, low, high) -> None:
@@ -223,23 +244,47 @@ def _build_zone_pi_class():
                     if self.water_pressure_idx is not None:
                         cont[self.water_pressure_idx] = 1.0
                 for i, ctrl in enumerate(self.ahu_controllers):
+                    cold_sat = self.COLD_SAT
+                    if self.v5_mode and ctrl.get("oat_idx") is not None:
+                        oat_c = self._oat_kelvin(obs[ctrl["oat_idx"]]) - 273.15
+                        cold_sat = self.COLD_SAT - 0.3 * float(np.clip((oat_c - 18.0) / 8.0, 0.0, 1.0))
                     if ctrl["pressure_idx"] is not None and disc[ctrl["run_discrete_idx"]]:
                         cont[ctrl["pressure_idx"]] = -1.0
                     if ctrl["zone_obs_indices"] and not disc[ctrl["run_discrete_idx"]]:
                         forced.append(i)
                         disc[ctrl["run_discrete_idx"]] = 1
-                        cont[ctrl["temp_idx"]] = self.COLD_SAT
+                        cont[ctrl["temp_idx"]] = np.float32(cold_sat)
                         if ctrl["pressure_idx"] is not None:
                             cont[ctrl["pressure_idx"]] = -1.0
                     us = [self._zone_u[v] for v, _, _ in ctrl["zones"] if v in self._zone_u]
                     if us and disc[ctrl["run_discrete_idx"]]:
                         d = float(np.quantile(us, self.DEMAND_QUANTILE))
-                        cont[ctrl["temp_idx"]] = np.float32(self.COLD_SAT if d > 0.0 else 1.0)
+                        if self.mix_sat:
+                            frac = float(np.clip((d + 0.15) / 0.30, 0.0, 1.0))
+                            cont[ctrl["temp_idx"]] = np.float32((1.0 - frac) * 1.0 + frac * cold_sat)
+                        else:
+                            cont[ctrl["temp_idx"]] = np.float32(cold_sat if d > 0.0 else 1.0)
                 if 0 <= self.water_discrete_idx < self.n_discrete:
                     disc[self.water_discrete_idx] = 1
                 for v, u in self._zone_u.items():
                     prev = self._u_ema.get(v, u)
                     self._u_ema[v] = prev + (u - prev) / self.ZONE_EMA_STEPS
+                if self.econ_fix:
+                    breakeven_k = MIN_STATIC_PRESSURE_PA * ECON_K_PER_PA
+                    for ctrl in self.ahu_controllers:
+                        r_idx, o_idx = ctrl.get("recirc_idx"), ctrl.get("oat_idx")
+                        if r_idx is None or o_idx is None or not disc[ctrl["run_discrete_idx"]] or not ctrl["zone_obs_indices"]:
+                            continue
+                        outside = self._oat_kelvin(obs[o_idx])
+                        inside = float(np.mean([self._denormalize_zone_temp(obs[j]) for j in ctrl["zone_obs_indices"]]))
+                        sat_k = SUPPLY_AIR_MIN_K + (float(cont[ctrl["temp_idx"]]) + 1.0) * 0.5 * (
+                            SUPPLY_AIR_MAX_K - SUPPLY_AIR_MIN_K
+                        )
+                        if np.isfinite(outside) and sat_k < inside and (inside - outside) > breakeven_k:
+                            f = (inside - sat_k) / (inside - outside)
+                            cont[r_idx] = np.float32(2.0 * float(np.clip(1.0 - f, 0.0, 1.0)) - 1.0)
+                        else:
+                            cont[r_idx] = np.float32(1.0)
 
             for i, ctrl in enumerate(self.ahu_controllers):
                 if not ctrl["zone_obs_indices"]:
@@ -267,7 +312,13 @@ def _build_zone_pi_class():
 
 
 def create_base_policy(base_mode: str, building_meta_data: Mapping[str, Any], action_spec: Any):
-    """Instantiate a base controller by mode ('zone_pi_off', 'zone_pi', or 'pid_water')."""
+    """Instantiate a base controller by mode ('zone_pi_v6', 'zone_pi_v5', 'zone_pi_v4', 'zone_pi_off', 'zone_pi', or 'pid_water')."""
+    if base_mode == "zone_pi_v6":
+        return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=True, econ_fix=True, v5_mode=True, mix_sat=True)
+    if base_mode == "zone_pi_v5":
+        return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=True, econ_fix=True, v5_mode=True)
+    if base_mode == "zone_pi_v4":
+        return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=True, econ_fix=True)
     if base_mode == "zone_pi_off":
         return _build_zone_pi_class()(building_meta_data, action_spec, off_hours_shutdown=True)
     if base_mode == "zone_pi":
@@ -593,6 +644,7 @@ class TV2LearnedPolicy:
         self.has_weights, self.base_mode, self.res_scale_cont = False, "none", 0.25
         self.use_base_action_feats = False
         self.target_scale_k = 0.0
+        self.sat_scale = 0.0
         self._zone_vav_ids = [z["vav_id"] for z in self.extractor.zone_entries]
         self.base_policy: Any = None
         self.zone_mlp = self.ahu_mlp = self.plant_mlp = None
@@ -611,6 +663,8 @@ class TV2LearnedPolicy:
                 self.use_base_action_feats = bool(int(np.asarray(data["use_base_action_feats"]).item()))
             if "target_scale_k" in data.files:
                 self.target_scale_k = float(np.asarray(data["target_scale_k"]).item())
+            if "sat_scale" in data.files:
+                self.sat_scale = float(np.asarray(data["sat_scale"]).item())
             if self.base_mode != "none":
                 self.base_policy = create_base_policy(self.base_mode, building_meta_data, action_spec)
         else:
@@ -664,6 +718,12 @@ class TV2LearnedPolicy:
                 cont, disc = self.extractor.apply_residual_to_base(
                     base_action, res_z, res_a, np.tanh(raw_p), res_scale_cont=self.res_scale_cont,
                 )
+                if self.sat_scale > 0.0 and len(res_a) > 0:
+                    for ai, ahu in enumerate(self.extractor.ahu_entries):
+                        if ahu["run_discrete_idx"] is not None and disc[ahu["run_discrete_idx"]] == 1:
+                            cont[ahu["temp_act_idx"]] = float(
+                                np.clip(cont[ahu["temp_act_idx"]] + self.sat_scale * float(res_a[ai, 0]), -1.0, 1.0)
+                            )
                 if (
                     self.target_scale_k > 0.0
                     and len(raw_z) > 0

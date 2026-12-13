@@ -5,3 +5,6 @@ date,member,version,description,public_score,notes
 2026-12-05,TV2,v6,TV2 RL v1: Residual PPO 200k steps tren ZonePI,0.01766,Giam 73.7% so voi MLP v2 (0.06707)
 2026-12-06,TV2,v7,TV2 RL v2: Residual PPO 500k + base_action + held-out b8,0.01421,Giam 19.5% so voi RL v1 (0.01766) va 78.8% so voi MLP v2
 2026-12-07,TV2,v8,TV2 RL v3: Residual PPO 500k tren zone_pi_off + zone_target,0.01317,Giam 7.3% so voi RL v2 (0.01421) va 80.4% so voi MLP v2
+2026-12-09,TV2,v10,TV2 RL v4: zone_pi_v4 (tat ngoai gio + sua loi economizer gio troi),0.01290,Giam 2.1% so voi RL v3 (0.01317) va 80.8% so voi MLP v2
+2026-12-12,TV2,v12,TV2 RL v5: Supervisory Target-Only PPO 450k tren zone_pi_v5 (MIN_DAMPER=0 + adaptive SAT),0.01214,RL thang base b8 (0.00820 < 0.00822) - giam 5.9% so voi v10 (0.01290)
+2026-12-13,TV2,v14,TV2 RL v6: Supervisory 2D PPO 550k tren zone_pi_v6 (+ smooth Mixed-AHU SAT),0.01202,Moc tot nhat TV2 - giam 1.0% so voi v12 (0.01214) va 86.5% so voi fallback (0.08913)
