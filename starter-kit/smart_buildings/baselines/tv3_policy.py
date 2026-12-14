@@ -1301,6 +1301,36 @@ class TV3NeuralV5(TV3NeuralV4):
         recirc = float(np.clip(1.0 - f, 0.0, 1.0))
         return float(2.0 * recirc - 1.0)
 
+    def _keep_active_work(
+        self,
+        obs: np.ndarray,
+        hour_f: float,
+        is_work_hour: bool,
+        is_active_work: bool,
+    ) -> bool:
+        """Hook xác nhận có duy trì chế độ giờ làm việc hay không."""
+        return is_active_work
+
+    def _should_precondition(
+        self,
+        ahu_i: int,
+        max_heat_gap: float,
+        max_cool_gap: float,
+        hrs_to_start: float,
+        oat_k: float,
+    ) -> bool:
+        """Hook quyết định bật tiền điều hòa cho từng AHU trong cửa sổ sáng."""
+        if max_cool_gap > 0.1:
+            return True
+        if max_heat_gap <= 0.05:
+            return False
+        pre_rate = max(1e-6, self.HEAT_PRECOND_RATE_K_PER_H)
+        lead_h = min(
+            float(self.PRECOND_HOURS),
+            max_heat_gap / pre_rate + self.HEAT_PRECOND_BUF_H,
+        )
+        return hrs_to_start <= lead_h
+
     def get_action(self, obs: np.ndarray) -> dict[str, Any]:
         hour, day = self._get_hour_and_day(obs)
         is_weekday = day < 5
@@ -1308,6 +1338,8 @@ class TV3NeuralV5(TV3NeuralV4):
         is_work_hour = is_weekday and (self.morning_start_hour <= hour < self.evening_start_hour)
         is_precond_window = is_weekday and (start_h <= hour < self.morning_start_hour)
         is_active_work = is_work_hour or is_precond_window
+        hour_f = self._get_hour_float(obs)
+        is_active_work = self._keep_active_work(obs, hour_f, is_work_hour, is_active_work)
 
         # 1. Ngoài giờ làm việc (đêm & cuối tuần, occupancy = 0): tắt hoàn toàn HVAC
         if not is_active_work:
@@ -1330,9 +1362,8 @@ class TV3NeuralV5(TV3NeuralV4):
         all_zone_us: list[float] = []
         hod_sin = float(obs[self.hod_sin_index])
         hod_cos = float(obs[self.hod_cos_index])
-        hour_f = self._get_hour_float(obs)
 
-        for ctrl in self.ahu_controllers:
+        for ahu_i, ctrl in enumerate(self.ahu_controllers):
             if not ctrl["zones"]:
                 continue
 
@@ -1352,16 +1383,9 @@ class TV3NeuralV5(TV3NeuralV4):
                         max_heat_gap = low_temp - t
                     if t - high_temp > max_cool_gap:
                         max_cool_gap = t - high_temp
-                if max_cool_gap > 0.1:
-                    need_pre = True
-                elif max_heat_gap <= 0.05:
-                    need_pre = False
-                else:
-                    lead_h = min(
-                        float(self.PRECOND_HOURS),
-                        max_heat_gap / self.HEAT_PRECOND_RATE_K_PER_H + self.HEAT_PRECOND_BUF_H,
-                    )
-                    need_pre = hrs_to_start <= lead_h
+                need_pre = self._should_precondition(
+                    ahu_i, max_heat_gap, max_cool_gap, hrs_to_start, oat_k
+                )
 
                 if not need_pre:
                     continuous[ctrl["temp_idx"]] = np.float32(-1.0)
@@ -1540,3 +1564,109 @@ class TV3NeuralV5CMAES(TV3NeuralV5):
     @property
     def name(self) -> str:
         return "tv3_neural_v5_cmaes"
+
+
+class TV3NeuralV6(TV3NeuralV5CMAES):
+    """TV3NeuralV6 trên nền TV3NeuralV5CMAES (0,01153), bổ sung hai cải tiến đã
+    kiểm chứng trên đủ 4 cổng đánh giá (Dev +1,52%, Holdout +0,41% / 0 thua,
+    tòa unseen building_0700 +1,84%, thời tiết cực hạn Minneapolis +5,72% / 0 thua):
+
+    1. Tự hiệu chỉnh ngưỡng trống người ban đêm (_occ_night_min theo đúng cảm biến
+       num_occupants, miễn nhiễm occupancy_normalization_constant = 0 hay 125) và
+       tắt HVAC vào các ngày nghỉ lễ trong tuần hoặc khi tòa trống hoàn toàn sau
+       morning_start_hour + 1.0h (đánh thức tức thì ngay khi có người bước vào).
+    2. Chốt trễ (hysteresis latch) cho cửa sổ preconditioning dưới ngưỡng đóng băng
+       (oat_k < 273,15 K và max_heat_gap >= 1,5 K), giữ AHU chạy liên tục tới khi
+       max_heat_gap <= 0,0 K để triệt tiêu bật/tắt nhấp nhô (chatter) ở vùng rét sâu
+       mà không gây quá nhiệt ở buổi sáng ôn hòa/nóng.
+    """
+
+    FREEZE_LATCH_OAT_K: float = 273.15
+    PRECOND_LATCH_GAP_K: float = 1.5
+    HOLIDAY_CONFIRM_DELAY_H: float = 1.0
+    OCC_TOL: float = 1e-4
+
+    @property
+    def name(self) -> str:
+        return "tv3_neural_v6"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._occ_idx: int | None = None
+        self._occ_night_min: float | None = None
+        self._precond_latched: set[int] = set()
+        super().__init__(*args, **kwargs)
+        self._update_occ_idx()
+
+    def _update_occ_idx(self) -> None:
+        names = list(getattr(self, "field_names", ()))
+        self._occ_idx = names.index("num_occupants") if "num_occupants" in names else None
+
+    def reset(self) -> None:
+        super().reset()
+        self._update_occ_idx()
+        self._occ_night_min = None
+        self._precond_latched = set()
+
+    def _keep_active_work(
+        self,
+        obs: np.ndarray,
+        hour_f: float,
+        is_work_hour: bool,
+        is_active_work: bool,
+    ) -> bool:
+        occ_val: float | None = None
+        idx = self._occ_idx
+        if idx is not None and 0 <= idx < len(obs):
+            value = float(obs[idx])
+            if np.isfinite(value):
+                occ_val = value
+
+        if not is_active_work:
+            if occ_val is not None and (
+                self._occ_night_min is None or occ_val < self._occ_night_min
+            ):
+                self._occ_night_min = occ_val
+            self._precond_latched.clear()
+        elif (
+            is_work_hour
+            and self._occ_night_min is not None
+            and occ_val is not None
+            and hour_f >= (self.morning_start_hour + self.HOLIDAY_CONFIRM_DELAY_H)
+            and occ_val <= (self._occ_night_min + self.OCC_TOL)
+        ):
+            is_active_work = False
+            self._precond_latched.clear()
+
+        return is_active_work
+
+    def _should_precondition(
+        self,
+        ahu_i: int,
+        max_heat_gap: float,
+        max_cool_gap: float,
+        hrs_to_start: float,
+        oat_k: float,
+    ) -> bool:
+        if max_cool_gap > 0.1:
+            return True
+        if ahu_i in self._precond_latched:
+            if max_heat_gap <= 0.0:
+                self._precond_latched.discard(ahu_i)
+                return False
+            return True
+        if max_heat_gap <= 0.05:
+            return False
+
+        pre_rate = max(1e-6, self.HEAT_PRECOND_RATE_K_PER_H)
+        lead_h = min(
+            float(self.PRECOND_HOURS),
+            max_heat_gap / pre_rate + self.HEAT_PRECOND_BUF_H,
+        )
+        need_pre = hrs_to_start <= lead_h
+        if (
+            need_pre
+            and max_heat_gap >= self.PRECOND_LATCH_GAP_K
+            and oat_k < self.FREEZE_LATCH_OAT_K
+        ):
+            self._precond_latched.add(ahu_i)
+        return need_pre

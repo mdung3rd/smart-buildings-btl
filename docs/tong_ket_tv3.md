@@ -2,9 +2,10 @@
 
 - **Thành viên:** TV3 — Bùi Mạnh Dũng (`mdung3rd`, nhánh git `tv3`)
 - **Đội Kaggle:** `INT3405E2_GoodTeam`
-- **Ngày cập nhật cuối:** 12/12/2026 (trước hạn nộp 14/12/2026)
-- **Kết quả Public LB tốt nhất nhánh TV3 (& cao nhất toàn đội):** **`TV3NeuralV5 - Version 2` — Public LB `0,01191`** (giảm **83,9%** so với mốc `pid_water` `0,07414` và **+9,0%** so với `TV3NeuralV4` `0,01309`, qua **10 bước cải tiến đơn điệu liên tiếp**, 100% tự thiết kế từ đầu trên nền `PIDWaterResetPolicy`).
-- **Tổng thời gian chạy Kaggle đã ghi log (`results_logs/runtime_log.csv`):** **`48,06 giờ` CPU** (vượt chỉ tiêu 40 giờ/người; chưa kể các phiên Commit submit ngắn ~0,22h/lần).
+- **Ngày cập nhật cuối:** 14/12/2026
+- **Kết quả Public LB tốt nhất nhánh TV3 (& cao nhất toàn đội):** **`TV3NeuralV6 - Version 1` — Public LB `0,01137`** (giảm **84,66%** so với mốc `pid_water` `0,07414` và **+1,39%** so với `TV3NeuralV5-CMA-ES` `0,01153`, qua **12 bước cải tiến đơn điệu liên tiếp**, 100% tự thiết kế trên nền `PIDWaterResetPolicy`).
+- **Kiểm chứng 4 cổng offline của `TV3NeuralV6` (`2.016` bước):** **+1,52% Dev**, **+0,41% Holdout (0 thua)**, **+1,84% `building_0700` unseen**, và **+5,72% thời tiết cực hạn `minneapolis` (0 thua)** — khớp sát mức tăng thực tế **+1,39%** trên Kaggle Public LB.
+- **Tổng thời gian chạy Kaggle đã ghi log (`results_logs/runtime_log.csv`):** **`54,90 giờ` CPU** (vượt chỉ tiêu 40 giờ/người; chưa kể các phiên Commit submit ngắn ~0,22h/lần).
 
 ---
 
@@ -34,7 +35,9 @@
 | 7 | `TV3ZonePIv3CMAES - Version 1` | Tối ưu đồng thời 10 tham số bằng **CMA-ES** (vòng 2, 6 Dev + 6 Holdout) | 0,01401 | **+4,4%** | +81,1% |
 | 8 | `TV3NeuralLiteBest - Version 2` | + **Residual Neural Policy 8 trọng số dùng chung AHU** (học bằng CMA-ES) | 0,01381 | **+1,4%** | +81,4% |
 | **9** | **`TV3NeuralV4 - Version 2`** | **+ Sửa bơm/quạt ngoài giờ & chống xung đột AHU hỗn tải** | **0,01309** | **+5,2%** | **+82,3%** |
-| **10** | **`TV3NeuralV5 - Version 2`** | **+ 6 cải tiến vật lý (tắt ngoài giờ, precond bất đối xứng, gió lạnh 285K, sửa economizer, bơm 5–16 bar, biên 0,15K)** | **0,01191** | **+9,0%** | **+83,9%** |
+| **10** | `TV3NeuralV5 - Version 2` | + 6 cải tiến vật lý (tắt ngoài giờ, precond bất đối xứng, gió lạnh 285K, sửa economizer, bơm 5–16 bar, biên 0,15K) | 0,01191 | **+9,0%** | +83,9% |
+| **11** | **`TV3NeuralV5-CMA-ES - Version 2`** | **+ CMA-ES vòng 3 tinh chỉnh đồng thời 10 tham số trên nền `TV3NeuralV5` (Dev +3,93% 6/6, Holdout +2,49% 6/6)** | **0,01153** | **+3,2%** | **+84,4%** |
+| **12** | **`TV3NeuralV6 - Version 1`** | **+ Tự hiệu chỉnh cắt ngày nghỉ lễ (`_occ_night_min`) & chốt trễ precond dưới `0°C` (`oat_k < 273,15 K`)** | **0,01137** | **+1,4%** | **+84,7%** |
 
 ---
 
@@ -78,6 +81,12 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 | `TV3NeuralLiteBest` (**8 trọng số** / 8 Dev) vs `zpi3_cmaes` | **+0,58%** (4/8) | **+0,66%** Holdout (**5/6 thắng**) | **Chấp nhận** → Public LB `0,01401 → 0,01381` |
 | `TV3NeuralV4` vs `TV3NeuralLiteBest` | **+1,03%** (5/5) | **+0,5%** trên `0700/fairbanks_1` (**6/6 thắng, 0 thua**) | **Chấp nhận** → Public LB `0,01381 → 0,01309` |
 | `TV3NeuralV5` vs `TV3NeuralV4` | **+9,95%** (5/5 khí hậu, 1.008b) | **+5,89%** trên 8 Holdout/tòa lớn/`0700` (**7/8 thắng**, 2.016b) | **Chấp nhận** → Public LB `0,01309 → 0,01191` |
+| `TV3NeuralV6` vs `TV3NeuralV5CMAES` (`0,01153`) | **+1,52%** (`0,01472 → 0,01450`, 6 Dev) | **+0,41%** Hold (`0` thua) · **+1,84%** `0700` (`+2,38%` Fairbanks) · **+5,72%** Minneapolis (`+8,34%` & `+1,12%`) | **Chấp nhận** → Public LB `0,01153 → 0,01137` |
+
+> **Bài học tổng quát hóa khi audit trên `building_0700` unseen (`U=2,06 W/m²K`, 1089×487 lưới):** các phương án thắng trên `building_train_*` nhưng **bị loại bỏ thẳng** nhờ kiểm tra unseen:
+> - Bỏ `p_boost` (`no_pboost`): thắng `+0,62%` trên tòa nhỏ nhưng **sập `-13,00%`** trên `building_0700/fairbanks_1`.
+> - Kẹp tích phân vùng khi nóng (`warm_cool_aw`): gây **sập `-21,46%`** trên `building_0700/singapore_8` (`prod` xấu gấp 5,7 lần).
+> - Chỉ giữ 2 cơ chế thuần vật lý: (1) tự hiệu chỉnh `_occ_night_min` từ `num_occupants` (0 misfire trên 1.075 ngày làm việc, bắt 59 ngày lễ = 5,2% ngày thường) và (2) `precond_latch` giới hạn dưới `273,15 K` (`0°C`) để xóa lỗ tại `denver_3`/`atlanta`/`phoenix_1`.
 
 ---
 
@@ -91,7 +100,8 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 | Tối ưu CMA-ES vòng 2 (10 tham số) | `tv3_cmaes_v3_kaggle` | 1 | 10,02 |
 | Huấn luyện `TV3NeuralPI` (26 trọng số — bị chặn tại Holdout) | `tv3_neural_cmaes_kaggle` | 1 | 5,69 |
 | Huấn luyện `TV3NeuralLite` (8 trọng số — vượt Holdout) | `tv3_neural_lite_kaggle` | 1 | 5,73 |
-| **Tổng cộng đã ghi log (chưa tính các phiên Commit submit)** | | **11** | **48,06 giờ** *(≥ 40h)* |
+| Tối ưu `TV3NeuralV5` CMA-ES vòng 3 (10 tham số, 6 Dev + 6 Holdout) | `tv3_cmaes_v5_kaggle` | 1 | 6,84 |
+| **Tổng cộng đã ghi log (chưa tính các phiên Commit submit)** | | **12** | **54,90 giờ** *(≥ 40h)* |
 
 ---
 
@@ -105,8 +115,8 @@ Toàn bộ mã nguồn nằm trong `starter-kit/smart_buildings/baselines/tv3_po
 
 ## 7. Checklist đóng gói nộp bài (trước hạn 14/12/2026)
 
-- [ ] **Tick 2 Final Submissions trên Kaggle:** khuyến nghị chọn **`TV3NeuralV5 - Version 2` (`0,01191`)** + **`TV2 Smart Buildings - Version 13` (`0,01214`)** để tối ưu cả điểm số lẫn đa dạng kiến trúc trên 67% tập Private LB.
+- [ ] **Tick 2 Final Submissions trên Kaggle:** chọn **`TV3NeuralV6 - Version 1` (`0,01137`)** + **`TV2 Smart Buildings - Version 14` (`0,01202`)** để tối ưu cả điểm số lẫn đa dạng kiến trúc trên 67% tập Private LB.
 - [ ] **Code (`code.zip`):** nén mã nguồn (không kèm `results/`, `.venv/`, hay dữ liệu nặng `building_07*`).
 - [ ] **Notebooks (`notebooks.zip`):** gồm các notebook huấn luyện CMA-ES và notebook submit độc lập trong `notebooks/`.
 - [ ] **Google Drive (nếu cần):** chỉ tải dữ liệu tự sinh (tòa `building_0700..0707`, log kết quả nặng) và gắn link vào `README.md` + báo cáo.
-- [ ] **Báo cáo PDF:** đưa bảng tiến bộ 9 bước, bảng kiểm chứng Dev/Holdout/tòa tự sinh, biểu đồ hội tụ CMA-ES, bảng log giờ Kaggle (48,06h) và mục Credit ở trên.
+- [ ] **Báo cáo PDF:** đưa bảng tiến bộ 11 bước, bảng kiểm chứng Dev/Holdout/tòa tự sinh, biểu đồ hội tụ CMA-ES, bảng log giờ Kaggle (54,90h) và mục Credit ở trên.
